@@ -1,0 +1,340 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../family/family_member.dart';
+import '../family/family_store.dart';
+import '../family/form_parts.dart';
+import '../theme/app_colors.dart';
+import '../theme/confirm_dialog.dart';
+import '../theme/detail_screen.dart';
+import '../tracker/tracker.dart';
+import '../tracker/tracker_section.dart';
+import 'photo_gallery.dart';
+import 'sickness.dart';
+
+/// Screen 4, "Sickness details": one sickness, opened from the DMV. Closes with
+/// true when it was deleted.
+class SicknessDetailsScreen extends StatefulWidget {
+  const SicknessDetailsScreen({
+    super.key,
+    required this.store,
+    required this.member,
+    required this.sickness,
+  });
+
+  final FamilyStore store;
+  final FamilyMember member;
+  final Sickness sickness;
+
+  @override
+  State<SicknessDetailsScreen> createState() => _SicknessDetailsScreenState();
+}
+
+class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
+    with SingleTickerProviderStateMixin {
+  static const _galleryTab = 1;
+
+  late final _tabs = TabController(length: 2, vsync: this)
+    ..addListener(() => setState(() {}));
+
+  /// Null until read.
+  List<File>? _photos;
+  bool _busy = false;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadPhotos());
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadPhotos() async {
+    try {
+      final photos = await widget.store.loadPhotos(
+        widget.member,
+        widget.sickness,
+      );
+      if (mounted) setState(() => _photos = photos);
+    } catch (error, stack) {
+      _report(error, stack, "The photos couldn't be read.");
+    }
+  }
+
+  void _report(Object error, StackTrace stack, String message) {
+    FlutterError.reportError(
+      FlutterErrorDetails(exception: error, stack: stack),
+    );
+    _say(message);
+  }
+
+  void _say(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _addPhotos() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: AppColors.mist,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (icon, label, source) in const [
+                (
+                  Icons.photo_camera_outlined,
+                  'Take a photo',
+                  ImageSource.camera,
+                ),
+                (
+                  Icons.photo_library_outlined,
+                  'Choose from Photos',
+                  ImageSource.gallery,
+                ),
+              ])
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                  leading: Icon(icon, color: AppColors.green),
+                  title: Text(label),
+                  onTap: () => Navigator.of(context).pop(source),
+                ),
+              const SizedBox(height: 12),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (source == null || !mounted) return;
+
+    final List<XFile> picked;
+    try {
+      // Without the full metadata, iOS needs no access to the whole library.
+      final picker = ImagePicker();
+      picked = source == ImageSource.camera
+          ? [
+              ?await picker.pickImage(
+                source: source,
+                requestFullMetadata: false,
+              ),
+            ]
+          : await picker.pickMultiImage(requestFullMetadata: false);
+    } on PlatformException catch (error, stack) {
+      if (error.code.startsWith('camera_access')) {
+        _say('To take photos, allow the camera for My Vitals in Settings.');
+      } else {
+        _report(error, stack, "Couldn't get the photo. Please try again.");
+      }
+      return;
+    }
+    if (picked.isEmpty || !mounted) return;
+    _tabs.animateTo(_galleryTab);
+    try {
+      await widget.store.addPhotos(widget.member, widget.sickness, [
+        for (final photo in picked) photo.path,
+      ]);
+    } catch (error, stack) {
+      _report(error, stack, "Couldn't save the photo. Please try again.");
+    }
+    await _loadPhotos();
+  }
+
+  Future<void> _deletePhotos(List<File> photos) async {
+    try {
+      await widget.store.deletePhotos(photos);
+    } finally {
+      await _loadPhotos();
+    }
+  }
+
+  Future<void> _delete() async {
+    final confirmed = await confirm(
+      context,
+      title: 'Delete sickness?',
+      message:
+          'This permanently deletes this sickness with its temperatures and '
+          "photos. It can't be undone.",
+      action: 'Delete',
+    );
+    if (!confirmed || !mounted) return;
+    setState(() {
+      _busy = true;
+      _failed = false;
+    });
+    try {
+      await widget.store.deleteSickness(widget.member, widget.sickness);
+    } catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: error, stack: stack),
+      );
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _failed = true;
+        });
+      }
+      return;
+    }
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final count = _photos?.length ?? 0;
+    return DetailScreen(
+      title: 'Sickness details',
+      action: IconButton.filled(
+        onPressed: _busy ? null : _addPhotos,
+        tooltip: 'Add photos',
+        icon: const Icon(Icons.photo_camera_rounded),
+      ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TabBar(
+            controller: _tabs,
+            labelColor: AppColors.ink,
+            unselectedLabelColor: AppColors.inkSoft,
+            indicatorColor: AppColors.green,
+            dividerColor: AppColors.leaf,
+            tabs: [
+              const Tab(text: 'Details'),
+              Tab(text: count == 0 ? 'Gallery' : 'Gallery ($count)'),
+            ],
+          ),
+          Expanded(
+            // Keeps both as they were when switching between them.
+            child: IndexedStack(
+              index: _tabs.index,
+              sizing: StackFit.expand,
+              children: [
+                DetailScroll(child: _buildDetails()),
+                PhotoGallery(photos: _photos, onDelete: _deletePhotos),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDetails() {
+    final sickness = widget.sickness;
+    final age = widget.member.exactAgeOn(sickness.startedOn);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Material(
+          color: AppColors.white,
+          borderRadius: BorderRadius.circular(24),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildDetail('Member', widget.member.name),
+                const SizedBox(height: 16),
+                const _Label('Symptoms'),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final symptom in sickness.symptoms)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.leaf,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          symptom,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                _buildDetail(
+                  'Date started',
+                  MaterialLocalizations.of(context)
+                      .formatShortDate(sickness.startedOn),
+                ),
+                if (age != null) ...[
+                  const SizedBox(height: 16),
+                  _buildDetail('Age at the time', age),
+                ],
+              ],
+            ),
+          ),
+        ),
+        if (sickness.hasFever) ...[
+          const SizedBox(height: 24),
+          TrackerSection(
+            tracker: temperatureTracker,
+            store: widget.store,
+            member: widget.member,
+            sickness: sickness,
+          ),
+        ],
+        if (_failed) const ErrorText("Couldn't delete. Please try again."),
+        const SizedBox(height: 16),
+        TextButton.icon(
+          onPressed: _busy ? null : _delete,
+          style: TextButton.styleFrom(
+            foregroundColor: AppColors.alert,
+            minimumSize: const Size(48, 48),
+          ),
+          icon: const Icon(Icons.delete_outline_rounded, size: 20),
+          label: const Text('Delete sickness'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDetail(String label, String value) => MergeSemantics(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _Label(label),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+      ],
+    ),
+  );
+}
+
+class _Label extends StatelessWidget {
+  const _Label(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    text,
+    style: const TextStyle(fontSize: 13, color: AppColors.inkSoft),
+  );
+}

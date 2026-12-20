@@ -1,0 +1,1116 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:my_vitals/data/family_storage.dart';
+import 'package:my_vitals/family/conditions_field.dart';
+import 'package:my_vitals/family/family_member.dart';
+import 'package:my_vitals/family/family_screen.dart';
+import 'package:my_vitals/family/family_store.dart';
+import 'package:my_vitals/family/form_parts.dart';
+import 'package:my_vitals/family/measurement_field.dart';
+import 'package:my_vitals/family/member_avatar.dart';
+import 'package:my_vitals/family/member_form_screen.dart';
+import 'package:my_vitals/family/detailed_member_view.dart';
+import 'package:my_vitals/family/typed_list.dart';
+import 'package:my_vitals/sickness/sickness.dart';
+import 'package:my_vitals/sickness/sickness_details_screen.dart';
+import 'package:my_vitals/theme/app_background.dart';
+import 'package:my_vitals/theme/app_theme.dart';
+import 'package:my_vitals/tracker/tracker.dart';
+import 'package:my_vitals/tracker/tracker_chart.dart';
+import 'package:my_vitals/sickness/photo_viewer.dart';
+import 'package:plugin_platform_interface/plugin_platform_interface.dart';
+import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
+
+class FakeStorage implements FamilyStorage {
+  FakeStorage([List<FamilyMember> members = const []]) {
+    for (final member in members) {
+      _put(member);
+    }
+  }
+
+  final List<FamilyMember> saved = [];
+  int unreadable = 0;
+  bool failing = false;
+  int _count = 0;
+  final Map<String, List<TrackerEntry>> weights = {};
+  final Map<String, List<TrackerEntry>> heights = {};
+  bool weightsUnreadable = false;
+  final Map<String, List<Sickness>> sicknesses = {};
+  bool sicknessesUnreadable = false;
+  final Map<String, List<TrackerEntry>> temperatures = {};
+  final Map<String, List<String>> photos = {};
+
+  FamilyMember _put(FamilyMember member) {
+    final n = ++_count;
+    final stored = member.withIdentity(
+      member.id ?? '$n',
+      member.addedAt ?? DateTime.utc(2026).add(Duration(days: n)),
+    );
+    final at = saved.indexWhere((other) => other.id == stored.id);
+    at < 0 ? saved.add(stored) : saved[at] = stored;
+    return stored;
+  }
+
+  @override
+  Future<({List<FamilyMember> members, int unreadable})> load() async =>
+      (members: [...saved], unreadable: unreadable);
+
+  @override
+  Future<FamilyMember> save(FamilyMember member) async {
+    if (failing) throw StateError('disk full');
+    return _put(member);
+  }
+
+  @override
+  Future<void> delete(FamilyMember member) async {
+    if (failing) throw StateError('disk error');
+    saved.removeWhere((other) => other.id == member.id);
+  }
+
+  /// Where entries are kept, and under which id.
+  (Map<String, List<TrackerEntry>>, String) _held(
+    FamilyMember member,
+    Tracker tracker,
+    Sickness? sickness,
+  ) => switch (tracker.file) {
+    'weights.json' => (weights, member.id!),
+    'heights.json' => (heights, member.id!),
+    _ => (temperatures, sickness!.id),
+  };
+
+  @override
+  Future<List<TrackerEntry<U>>> loadEntries<U extends Enum>(
+    FamilyMember member,
+    Tracker<U> tracker, {
+    Sickness? sickness,
+  }) async {
+    if (weightsUnreadable && tracker.noun == 'weight') {
+      throw const FormatException('damaged');
+    }
+    final (entries, id) = _held(member, tracker, sickness);
+    return [...?entries[id]?.cast<TrackerEntry<U>>()];
+  }
+
+  @override
+  Future<void> saveEntries<U extends Enum>(
+    FamilyMember member,
+    Tracker<U> tracker,
+    List<TrackerEntry<U>> entries, {
+    Sickness? sickness,
+  }) async {
+    if (failing) throw StateError('disk full');
+    final (held, id) = _held(member, tracker, sickness);
+    held[id] = [...entries];
+  }
+
+  @override
+  Future<({List<Sickness> sicknesses, int unreadable})> loadSicknesses(
+    FamilyMember member,
+  ) async {
+    if (sicknessesUnreadable) throw const FormatException('damaged');
+    return (sicknesses: [...?sicknesses[member.id]], unreadable: unreadable);
+  }
+
+  @override
+  Future<void> addSickness(FamilyMember member, Sickness sickness) async {
+    if (failing) throw StateError('disk full');
+    sicknesses.putIfAbsent(member.id!, () => []).add(sickness);
+  }
+
+  @override
+  Future<void> deleteSickness(FamilyMember member, Sickness sickness) async {
+    if (failing) throw StateError('disk error');
+    sicknesses[member.id]!.removeWhere((other) => other.id == sickness.id);
+  }
+
+  @override
+  Future<List<File>> loadPhotos(FamilyMember member, Sickness sickness) async =>
+      [for (final path in photos[sickness.id] ?? <String>[]) File(path)];
+
+  @override
+  Future<void> addPhotos(
+    FamilyMember member,
+    Sickness sickness,
+    List<String> paths,
+  ) async {
+    if (failing) throw StateError('disk full');
+    photos.putIfAbsent(sickness.id, () => []).insertAll(0, paths);
+  }
+
+  @override
+  Future<void> deletePhotos(List<File> photos) async {
+    for (final held in this.photos.values) {
+      held.removeWhere((path) => photos.any((photo) => photo.path == path));
+    }
+  }
+}
+
+class FakePicker extends ImagePickerPlatform with MockPlatformInterfaceMixin {
+  List<String> next = [];
+  final sources = <ImageSource>[];
+
+  @override
+  Future<XFile?> getImageFromSource({
+    required ImageSource source,
+    ImagePickerOptions options = const ImagePickerOptions(),
+  }) async {
+    sources.add(source);
+    return next.isEmpty ? null : XFile(next.first);
+  }
+
+  @override
+  Future<List<XFile>> getMultiImageWithOptions({
+    MultiImagePickerOptions options = const MultiImagePickerOptions(),
+  }) async {
+    sources.add(ImageSource.gallery);
+    return [for (final path in next) XFile(path)];
+  }
+}
+
+class FakeShare extends SharePlatform with MockPlatformInterfaceMixin {
+  List<String> shared = [];
+  ShareResultStatus status = ShareResultStatus.success;
+
+  @override
+  Future<ShareResult> share(ShareParams params) async {
+    shared = [for (final file in params.files!) file.path];
+    return ShareResult('', status);
+  }
+}
+
+void main() {
+  const banner = 'Add your first family member';
+
+  // With no members, the top button comes first and the banner's second.
+  final topButton = find.text('Add a member').first;
+  final bannerButton = find.text('Add a member').last;
+
+  final name = find.byKey(const ValueKey('name'));
+  Finder inputOf(String key) => find.descendant(
+    of: find.byKey(ValueKey(key)),
+    matching: find.byType(TextField),
+  );
+  String textOf(WidgetTester tester, Finder field) =>
+      tester.widget<TextField>(field).controller!.text;
+
+  Future<void> pumpScreen(
+    WidgetTester tester,
+    FakeStorage storage, {
+    Size size = const Size(390, 844),
+    double textScale = 1,
+    bool reduceMotion = true,
+  }) async {
+    // The wallpaper never stops moving, so most tests hold it still.
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        FakeAccessibilityFeatures(disableAnimations: reduceMotion);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final store = FamilyStore(storage);
+    await store.load();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: FamilyScreen(store: store),
+      ),
+    );
+  }
+
+  Future<void> tap(WidgetTester tester, Finder target) async {
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> type(WidgetTester tester, Finder field, String text) async {
+    await tester.ensureVisible(field);
+    await tester.enterText(field, text);
+    await tester.pumpAndSettle();
+  }
+
+  final yes = find.byKey(const ValueKey('allergies-Yes'));
+  final shownHeight = find.byKey(const ValueKey('shown-height'));
+
+  Future<void> openAddHeight(WidgetTester tester) async {
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.byTooltip('Add height'));
+  }
+
+  const sam = FamilyMember(
+    name: 'Sam',
+    relationship: Relationship.mother,
+    bloodGroup: BloodGroup.abNegative,
+    height: (160, HeightUnit.cm),
+    weight: (132.5, WeightUnit.lb),
+    conditions: ['Asthma'],
+  );
+
+  testWidgets('adds a member with every detail', (tester) async {
+    final storage = FakeStorage();
+    await pumpScreen(tester, storage);
+    expect(find.text(banner), findsOneWidget);
+
+    await tap(tester, topButton);
+    expect(find.text('Delete member'), findsNothing);
+    await type(tester, name, '  Sam Lee ');
+    await tap(tester, find.text('Mother'));
+    await tap(tester, find.byType(DropdownMenu<BloodGroup?>));
+    await tap(tester, find.text('O+').last);
+    await tap(tester, find.byKey(const ValueKey('conditions')));
+    await tap(tester, find.text('Asthma'));
+    await tap(tester, find.text('Stroke'));
+    expect(find.text('2 selected'), findsOneWidget);
+    await tap(tester, find.text('Other').last);
+    await type(
+      tester,
+      find.byKey(const ValueKey('other-condition')),
+      'Peanut allergy',
+    );
+    await tap(tester, find.text('Add'));
+    expect(find.text('3 selected'), findsOneWidget);
+    await tap(tester, find.text('Save'));
+
+    final saved = storage.saved.single;
+    expect(saved.name, 'Sam Lee');
+    expect(saved.conditions, ['Asthma', 'Stroke', 'Peanut allergy']);
+    expect(find.text(banner), findsNothing);
+    expect(find.text('Sam Lee'), findsOneWidget);
+    expect(find.text('Blood group: O+'), findsOneWidget);
+  });
+
+  testWidgets('edits a member, starting from their details', (tester) async {
+    final storage = FakeStorage([sam]);
+    await pumpScreen(tester, storage);
+    await tap(tester, find.byTooltip('Edit Sam'));
+    expect(textOf(tester, name), 'Sam');
+    expect(find.textContaining('Weight'), findsNothing);
+    expect(find.textContaining('Height'), findsNothing);
+    expect(find.text('1 selected'), findsOneWidget);
+
+    await type(tester, name, 'Samantha');
+    await tap(tester, find.byTooltip('Remove Asthma'));
+    await tap(tester, find.text('Save'));
+
+    final saved = storage.saved.single;
+    expect(saved.id, '1');
+    expect(saved.name, 'Samantha');
+    expect(saved.conditions, isEmpty);
+    expect(saved.bloodGroup, BloodGroup.abNegative);
+    // Not on the form any more, but an earlier one isn't thrown away.
+    expect(saved.weight, (132.5, WeightUnit.lb));
+    expect(saved.height, (160.0, HeightUnit.cm));
+    expect(find.text('Samantha'), findsOneWidget);
+  });
+
+  testWidgets('deletes a member only after confirming', (tester) async {
+    final storage = FakeStorage([sam]);
+    await pumpScreen(tester, storage);
+    await tap(tester, find.byTooltip('Edit Sam'));
+    await tap(tester, find.text('Delete member'));
+    expect(find.text('Delete Member?'), findsOneWidget);
+    expect(
+      find.text(
+        "This permanently deletes the member's details and their history "
+        "from this device. It can't be undone.",
+      ),
+      findsOneWidget,
+    );
+    await tap(tester, find.text('Cancel'));
+    expect(storage.saved, hasLength(1));
+
+    await tap(tester, find.text('Delete member'));
+    await tap(tester, find.text('Delete'));
+    expect(storage.saved, isEmpty);
+    expect(find.text(banner), findsOneWidget);
+  });
+
+  testWidgets('points out what is missing or impossible', (tester) async {
+    final storage = FakeStorage();
+    await pumpScreen(tester, storage);
+    expect(find.text('Add a member'), findsNWidgets(2));
+    await tap(tester, bannerButton);
+    await tap(tester, find.text('Save'));
+    expect(find.text('Enter a name'), findsOneWidget);
+    expect(find.text('Choose a relationship'), findsOneWidget);
+
+    await type(tester, name, 'Sam');
+    await tap(tester, find.text('Son'));
+    await tap(tester, yes);
+    await tap(tester, find.text('Save'));
+    expect(find.text('Add at least one allergy, or choose No'), findsOneWidget);
+    expect(storage.saved, isEmpty);
+  });
+
+  testWidgets('switching units and back changes nothing', (tester) async {
+    await pumpScreen(tester, FakeStorage([sam]));
+    await openAddHeight(tester);
+    await type(tester, inputOf('height'), '900');
+    await tap(tester, find.text('Save'));
+    expect(find.text('Enter a height from 20 to 275'), findsOneWidget);
+    await type(tester, inputOf('height'), '171');
+    for (var i = 0; i < 3; i++) {
+      await tap(tester, find.text('Feet'));
+      await tap(tester, find.text('Cms'));
+    }
+    expect(textOf(tester, inputOf('height')), '171');
+
+    // Typing after a switch converts the new number, not the old one.
+    await tap(tester, find.text('Feet'));
+    await type(tester, inputOf('height').first, '6');
+    await type(tester, inputOf('height').last, '0');
+    await tap(tester, find.text('Cms'));
+    expect(textOf(tester, inputOf('height')), '182.9');
+  });
+
+  testWidgets('height in feet and inches is saved and shown again', (
+    tester,
+  ) async {
+    final storage = FakeStorage([sam]);
+    await pumpScreen(tester, storage);
+    await openAddHeight(tester);
+    await tap(tester, find.text('Feet'));
+    final feet = inputOf('height').first;
+    final inches = inputOf('height').last;
+
+    for (final (ft, inch, error) in [
+      ('5', '12', 'Inches must be less than 12'),
+      ('5.8', '', 'Enter whole feet, and the rest in inches'),
+      ('12', '', 'Enter a height from 8 in to 9 ft'),
+      ('5', '1.2.3', 'Enter a height from 8 in to 9 ft'),
+    ]) {
+      await type(tester, feet, ft);
+      await type(tester, inches, inch);
+      await tap(tester, find.text('Save'));
+      expect(find.text(error), findsOneWidget);
+    }
+
+    await type(tester, feet, '5');
+    await type(tester, inches, '8');
+    await tap(tester, find.text('Save'));
+    final entry = storage.heights['1']!.single;
+    expect((entry.value, entry.unit), (68.0, HeightUnit.inch));
+    expect(tester.widget<Text>(shownHeight).data, '5 ft 8 in');
+
+    // Adding starts in the unit used last, and converts when it's changed.
+    await tap(tester, find.byTooltip('Add height'));
+    await type(tester, feet, '5');
+    await type(tester, inches, '8');
+    await tap(tester, find.text('Cms'));
+    expect(textOf(tester, inputOf('height')), '172.7');
+  });
+
+  test('feet and inches never show 12 inches', () {
+    expect(splitFeet(68), (5, 8.0));
+    expect(splitFeet(71.96), (6, 0.0));
+    expect(splitFeet(10), (0, 10.0));
+    // Every height to the centimetre survives a trip to feet and back.
+    for (var cm = 20; cm <= 275; cm++) {
+      final (feet, inches) = splitFeet(
+        HeightUnit.cm.convert(cm.toDouble(), HeightUnit.inch),
+      );
+      expect(inches, lessThan(12));
+      final back = HeightUnit.inch.convert(feet * 12 + inches, HeightUnit.cm);
+      expect(back, closeTo(cm, 0.13));
+    }
+  });
+
+  testWidgets('asks before throwing away changes', (tester) async {
+    await pumpScreen(tester, FakeStorage([sam]));
+    await tap(tester, find.byTooltip('Edit Sam'));
+    await tap(tester, find.byTooltip('Back'));
+    expect(find.byType(MemberFormScreen), findsNothing);
+
+    await tap(tester, find.byTooltip('Edit Sam'));
+    await type(tester, name, 'Someone else');
+    await tap(tester, find.byTooltip('Back'));
+    await tap(tester, find.text('Cancel'));
+    expect(textOf(tester, name), 'Someone else');
+    await tap(tester, find.byTooltip('Back'));
+    await tap(tester, find.text('Discard'));
+    expect(find.text('Sam'), findsOneWidget);
+  });
+
+  testWidgets('keeps the form open when saving fails', (tester) async {
+    final storage = FakeStorage()..failing = true;
+    await pumpScreen(tester, storage);
+    await tap(tester, topButton);
+    await type(tester, name, 'Sam');
+    await tap(tester, find.text('Son'));
+    await tap(tester, find.text('Save'));
+    expect(tester.takeException(), isStateError);
+    expect(find.text("Couldn't save. Please try again."), findsOneWidget);
+
+    storage.failing = false;
+    await tap(tester, find.text('Save'));
+    expect(storage.saved, hasLength(1));
+    expect(find.byType(MemberFormScreen), findsNothing);
+  });
+
+  test('typed conditions are tidied and limited to 50 characters', () {
+    expect(withTypedCondition([], '  peanut   allergy '), ['peanut allergy']);
+    expect(withTypedCondition([], 'asthma'), ['Asthma']);
+    expect(withTypedCondition(['Asthma'], 'ASTHMA'), ['Asthma']);
+    expect(withTypedCondition(['Asthma'], '  '), ['Asthma']);
+    expect(withTypedCondition([], 'x' * 80).single, hasLength(50));
+  });
+
+  testWidgets('the other box stops at 50 characters', (tester) async {
+    await pumpScreen(tester, FakeStorage());
+    await tap(tester, topButton);
+    await tap(tester, find.byKey(const ValueKey('conditions')));
+    await tap(tester, find.text('Other').last);
+    final other = find.byKey(const ValueKey('other-condition'));
+    await type(tester, other, 'x' * 80);
+    expect(textOf(tester, other), hasLength(50));
+  });
+
+  testWidgets('says when a saved member could not be read', (tester) async {
+    await pumpScreen(tester, FakeStorage([sam])..unreadable = 1);
+    expect(find.textContaining("couldn't be read"), findsOneWidget);
+    expect(find.text('Sam'), findsOneWidget);
+  });
+
+  testWidgets('the background pulse moves unless motion is reduced', (
+    tester,
+  ) async {
+    double position() =>
+        (tester
+                .widgetList<CustomPaint>(find.byType(CustomPaint))
+                .map((paint) => paint.painter)
+                .whereType<PulsePainter>()
+                .single)
+            .travel
+            .value;
+
+    await pumpScreen(tester, FakeStorage(), reduceMotion: false);
+    await tester.pump(const Duration(seconds: 1));
+    final before = position();
+    await tester.pump(const Duration(seconds: 1));
+    expect(position(), isNot(before));
+
+    await tester.pumpWidget(const SizedBox());
+    await pumpScreen(tester, FakeStorage());
+    final still = position();
+    await tester.pump(const Duration(seconds: 1));
+    expect(position(), still);
+  });
+
+  testWidgets('tapping a card shows the profile, editing updates it', (
+    tester,
+  ) async {
+    await pumpScreen(tester, FakeStorage([sam]));
+    await tap(tester, find.byType(MemberAvatar));
+    expect(find.byType(DetailedMemberView), findsOneWidget);
+    for (final text in [
+      'User profile',
+      'Sam',
+      'Mother',
+      'Blood group: AB−',
+      'Asthma',
+    ]) {
+      expect(find.text(text), findsOneWidget);
+    }
+    expect(find.textContaining('160'), findsNothing);
+
+    await tap(tester, find.byTooltip('Edit Sam'));
+    await type(tester, name, 'Samantha');
+    await tap(tester, find.text('Save'));
+    expect(find.byType(DetailedMemberView), findsOneWidget);
+    expect(find.text('Samantha'), findsOneWidget);
+
+    await tap(tester, find.byTooltip('Back'));
+    expect(find.text('Your family'), findsOneWidget);
+    expect(find.text('Samantha'), findsOneWidget);
+  });
+
+  testWidgets('the edit icon on a card opens the form, not the profile', (
+    tester,
+  ) async {
+    await pumpScreen(tester, FakeStorage([sam]));
+    await tap(tester, find.byTooltip('Edit Sam'));
+    expect(find.byType(MemberFormScreen), findsOneWidget);
+    await tap(tester, find.byTooltip('Back'));
+    expect(find.text('Your family'), findsOneWidget);
+  });
+
+  testWidgets('deleting from the profile goes back to the list', (
+    tester,
+  ) async {
+    await pumpScreen(tester, FakeStorage([sam]));
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.byTooltip('Edit Sam'));
+    await tap(tester, find.text('Delete member'));
+    await tap(tester, find.text('Delete'));
+    expect(find.byType(DetailedMemberView), findsNothing);
+    expect(find.text(banner), findsOneWidget);
+  });
+
+  testWidgets('the profile fits a small phone with large text', (tester) async {
+    await pumpScreen(
+      tester,
+      FakeStorage([
+        FamilyMember(
+          name: 'Someone with a very long family name',
+          relationship: Relationship.grandparent,
+          dateOfBirth: DateTime(1950, 12, 31),
+          height: const (67.3, HeightUnit.inch),
+          conditions: ['Chronic kidney disease', 'W' * 50],
+        ),
+      ]),
+      size: const Size(320, 568),
+      textScale: 2,
+    );
+    await tap(tester, find.textContaining('Someone'));
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('Chronic kidney disease'), findsOneWidget);
+  });
+
+  final no = find.byKey(const ValueKey('allergies-No'));
+  final allergyBox = find.byKey(const ValueKey('allergy'));
+
+  testWidgets('allergies: yes lets several be typed at once', (tester) async {
+    final storage = FakeStorage([sam]);
+    await pumpScreen(tester, storage);
+    await tap(tester, find.byTooltip('Edit Sam'));
+    expect(allergyBox, findsNothing);
+    await tap(tester, yes);
+    await tap(tester, find.text('Save'));
+    expect(find.text('Add at least one allergy, or choose No'), findsOneWidget);
+
+    await type(tester, allergyBox, 'Peanuts, dust ,, penicillin, PEANUTS');
+    await tap(tester, find.text('Add'));
+    expect(find.byType(Chip), findsNWidgets(4)); // With the one condition.
+    await tap(tester, find.byTooltip('Remove dust'));
+    await type(tester, allergyBox, 'Latex'); // Add not pressed.
+    await tap(tester, find.text('Save'));
+    expect(storage.saved.single.allergies, ['Peanuts', 'penicillin', 'Latex']);
+
+    await tap(tester, find.text('Sam'));
+    expect(find.text('Allergies: Peanuts, penicillin, Latex'), findsOneWidget);
+  });
+
+  testWidgets('allergies: no needs nothing more and is remembered', (
+    tester,
+  ) async {
+    final storage = FakeStorage([sam]);
+    await pumpScreen(tester, storage);
+    await tap(tester, find.byTooltip('Edit Sam'));
+    await tap(tester, no);
+    expect(allergyBox, findsNothing);
+    await tap(tester, find.text('Save'));
+    expect(storage.saved.single.allergies, isEmpty);
+
+    await tap(tester, find.byTooltip('Edit Sam'));
+    expect(tester.widget<OptionChip>(no).selected, isTrue);
+    // Tapping the answer again takes it back.
+    await tap(tester, no);
+    await tap(tester, find.text('Save'));
+    expect(storage.saved.single.allergies, isNull);
+  });
+
+  test('typed allergies are split and tidied', () {
+    expect(withTyped([], ' a  b;c\nd, '), ['a b', 'c', 'd']);
+    expect(withTyped(['Dust'], 'dust,'), ['Dust']);
+  });
+
+  final shownWeight = find.byKey(const ValueKey('shown-weight'));
+
+  testWidgets('weights are added with the time and shown', (tester) async {
+    final storage = FakeStorage([sam]);
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    expect(find.textContaining('No weight added yet'), findsOneWidget);
+
+    await tap(tester, find.byTooltip('Add weight'));
+    await tap(tester, find.text('Save'));
+    expect(find.text('Enter a weight'), findsOneWidget);
+    await type(tester, inputOf('weight'), '900');
+    expect(find.text('Enter a weight from 0.3 to 500'), findsOneWidget);
+    await type(tester, inputOf('weight'), '70,5');
+    final before = DateTime.now();
+    await tap(tester, find.text('Save'));
+    final entry = storage.weights['1']!.single;
+    expect((entry.value, entry.unit), (70.5, WeightUnit.kg));
+    expect(entry.at.isBefore(before), isFalse);
+    expect(entry.at.isAfter(DateTime.now()), isFalse);
+    expect(tester.widget<Text>(shownWeight).data, '70.5 kg');
+    // Closed until tapped.
+    expect(find.byType(TrackerChart), findsNothing);
+    await tap(tester, shownWeight);
+    expect(find.byType(TrackerChart), findsOneWidget);
+
+    await tap(tester, find.byTooltip('Add weight'));
+    await type(tester, inputOf('weight'), '70.5');
+    await tap(tester, find.text('Lbs'));
+    expect(textOf(tester, inputOf('weight')), '155.4');
+    await tap(tester, find.text('Kgs'));
+    expect(textOf(tester, inputOf('weight')), '70.5');
+    storage.failing = true;
+    await tap(tester, find.text('Save'));
+    expect(tester.takeException(), isStateError);
+    expect(find.text("Couldn't save. Please try again."), findsOneWidget);
+    storage.failing = false;
+    await tap(tester, find.text('Save'));
+    expect(storage.weights['1'], hasLength(2));
+  });
+
+  FakeStorage growing({DateTime? born}) =>
+      FakeStorage([
+          FamilyMember(
+            name: 'Kid',
+            relationship: Relationship.son,
+            dateOfBirth: born,
+          ),
+        ])
+        ..weights['1'] = [
+          for (final (month, kg) in [(1, 8.0), (3, 8.6), (6, 9.4), (9, 10.1)])
+            TrackerEntry<WeightUnit>(
+              at: DateTime(2026, month, 15, 9, 30),
+              value: kg,
+              unit: WeightUnit.kg,
+            ),
+        ];
+
+  testWidgets('the graph shows age and any entry that is tapped', (
+    tester,
+  ) async {
+    await pumpScreen(tester, growing(born: DateTime(2025, 9, 15)));
+    await tap(tester, find.text('Kid'));
+    expect(tester.widget<Text>(shownWeight).data, '10.1 kg');
+    expect(find.textContaining('Age'), findsOneWidget);
+    await tap(tester, shownWeight);
+    expect(find.textContaining('Age 4m'), findsOneWidget); // Start of graph.
+    expect(find.textContaining('Age 1y 0m'), findsNWidgets(3));
+
+    final chart = tester.getRect(find.byType(TrackerChart));
+    await tester.tapAt(chart.topLeft + const Offset(50, 80));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(shownWeight).data, '8 kg');
+    await tester.dragFrom(
+      chart.topLeft + const Offset(60, 80),
+      Offset(chart.width, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(shownWeight).data, '10.1 kg');
+
+    // Closing hides the rest and goes back to the latest.
+    await tester.tapAt(chart.topLeft + const Offset(50, 80));
+    await tester.pumpAndSettle();
+    await tap(tester, shownWeight);
+    expect(find.byType(TrackerChart), findsNothing);
+    expect(tester.widget<Text>(shownWeight).data, '10.1 kg');
+  });
+
+  testWidgets('heights are tracked the same way, apart from weight', (
+    tester,
+  ) async {
+    final storage = growing(born: DateTime(2025, 9, 15))
+      ..heights['1'] = [
+        TrackerEntry<HeightUnit>(
+          at: DateTime(2026, 2),
+          value: 60,
+          unit: HeightUnit.cm,
+        ),
+      ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Kid'));
+    expect(tester.widget<Text>(shownHeight).data, '60 cm');
+
+    await tap(tester, find.byTooltip('Add height'));
+    await tap(tester, find.text('Save'));
+    expect(find.text('Enter a height'), findsOneWidget);
+    await tap(tester, find.text('Feet'));
+    await type(tester, inputOf('height').first, '2');
+    await type(tester, inputOf('height').last, '12');
+    expect(find.text('Inches must be less than 12'), findsOneWidget);
+    await type(tester, inputOf('height').last, '6');
+    await tap(tester, find.text('Save'));
+    final entry = storage.heights['1']!.last;
+    expect((entry.value, entry.unit), (30.0, HeightUnit.inch));
+    expect(storage.weights['1'], hasLength(4));
+    expect(tester.widget<Text>(shownHeight).data, '2 ft 6 in');
+
+    // The earlier one is converted, so both can be compared.
+    await tap(tester, shownHeight);
+    expect(find.text('1 ft 11.6 in'), findsOneWidget);
+    expect(find.byType(TrackerChart), findsOneWidget);
+    expect(tester.widget<Text>(shownWeight).data, '10.1 kg');
+  });
+
+  testWidgets('the height tracker fits a small phone with large text', (
+    tester,
+  ) async {
+    await pumpScreen(
+      tester,
+      FakeStorage([sam])
+        ..heights['1'] = [
+          for (final (year, inches) in [(2024, 65.5), (2026, 66.2)])
+            TrackerEntry<HeightUnit>(
+              at: DateTime(year),
+              value: inches,
+              unit: HeightUnit.inch,
+            ),
+        ],
+      size: const Size(320, 568),
+      textScale: 2,
+    );
+    await tap(tester, find.text('Sam'));
+    await tap(tester, shownHeight);
+    await tap(tester, find.byTooltip('Add height'));
+    await tap(tester, find.text('Cms'));
+    await tap(tester, find.text('Feet'));
+    expect(tester.takeException(), isNull);
+  });
+
+  test('height axes use parts of a foot', () {
+    final steps = heightTracker.tickSteps(HeightUnit.inch);
+    expect(axisTicks([66], steps), [60, 63, 66, 69, 72]);
+    expect(heightTracker.formatTick(63, HeightUnit.inch), '5′3″');
+    expect(heightTracker.formatTick(60, HeightUnit.inch), '5′');
+    for (final values in [
+      [8.0], [20.0, 30.0], [40.0, 66.0], [8.0, 108.0], //
+    ]) {
+      final ticks = axisTicks(values, steps);
+      expect(ticks.length, inInclusiveRange(3, 6), reason: '$values $ticks');
+      expect(ticks.first, lessThanOrEqualTo(values.first));
+      expect(ticks.last, greaterThanOrEqualTo(values.last));
+    }
+  });
+
+  testWidgets('a weight can be deleted after confirming', (tester) async {
+    final storage = growing();
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Kid'));
+    expect(find.byIcon(Icons.delete_outline_rounded), findsNothing);
+    await tap(tester, shownWeight);
+    expect(find.textContaining('Add a date of birth'), findsOneWidget);
+    expect(find.textContaining('Age'), findsNothing);
+    expect(find.byIcon(Icons.delete_outline_rounded), findsNWidgets(3));
+    await tap(tester, find.text('Show all 4'));
+    expect(find.byIcon(Icons.delete_outline_rounded), findsNWidgets(4));
+
+    await tap(tester, find.byIcon(Icons.delete_outline_rounded).first);
+    await tap(tester, find.text('Cancel'));
+    expect(storage.weights['1'], hasLength(4));
+    await tap(tester, find.byIcon(Icons.delete_outline_rounded).first);
+    await tap(tester, find.text('Delete'));
+    expect(storage.weights['1'], hasLength(3));
+    expect(tester.widget<Text>(shownWeight).data, '9.4 kg');
+  });
+
+  testWidgets('a damaged weight history is never written over', (tester) async {
+    await pumpScreen(tester, FakeStorage([sam])..weightsUnreadable = true);
+    await tap(tester, find.text('Sam'));
+    expect(tester.takeException(), isFormatException);
+    expect(find.textContaining("couldn't be read"), findsOneWidget);
+    await tap(tester, find.byTooltip('Add weight'));
+    expect(inputOf('weight'), findsNothing);
+  });
+
+  testWidgets('the tracker fits a small phone with large text', (tester) async {
+    await pumpScreen(
+      tester,
+      growing(born: DateTime(2025, 9, 15)),
+      size: const Size(320, 568),
+      textScale: 2,
+    );
+    await tap(tester, find.text('Kid'));
+    await tap(tester, shownWeight);
+    await tap(tester, find.text('Show all 4'));
+    await tap(tester, find.byTooltip('Add weight'));
+    expect(tester.takeException(), isNull);
+  });
+
+  test('the weight axis always holds the data, in round steps', () {
+    expect(axisTicks([70]), [65, 70, 75]);
+    for (final values in [
+      [0.3], [3.2, 3.4], [8.0, 10.1], [69.7, 70.1], [60.0, 120.0], [1100.0], //
+    ]) {
+      final ticks = axisTicks(values);
+      expect(ticks.length, inInclusiveRange(3, 6), reason: '$values $ticks');
+      for (final value in values) {
+        expect(value, inInclusiveRange(ticks.first, ticks.last));
+      }
+    }
+  });
+
+  Sickness sick(String id, List<String> symptoms, DateTime startedOn) =>
+      Sickness(
+        id: id,
+        symptoms: symptoms,
+        startedOn: startedOn,
+        addedAt: startedOn,
+      );
+
+  testWidgets('a sickness is added, listed and opened', (tester) async {
+    final storage = FakeStorage([sam]);
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    expect(find.textContaining('No sickness added yet'), findsOneWidget);
+
+    await tap(tester, find.byTooltip('Add sickness'));
+    await tap(tester, find.text('Save'));
+    expect(find.text('Enter at least one symptom'), findsOneWidget);
+    expect(find.text('Choose the date it started'), findsOneWidget);
+    final symptoms = find.byKey(const ValueKey('symptoms'));
+    await type(tester, symptoms, ' , ,');
+    expect(find.text('Enter at least one symptom'), findsOneWidget);
+    await type(tester, symptoms, 'Fever, sore  throat,, fever');
+    expect(find.text('Enter at least one symptom'), findsNothing);
+    await tap(tester, find.text('Select date'));
+    await tap(tester, find.text('OK'));
+    expect(find.text('Choose the date it started'), findsNothing);
+
+    storage.failing = true;
+    await tap(tester, find.text('Save'));
+    expect(tester.takeException(), isStateError);
+    expect(find.text("Couldn't save. Please try again."), findsOneWidget);
+    storage.failing = false;
+    await tap(tester, find.text('Save'));
+
+    final saved = storage.sicknesses['1']!.single;
+    expect(saved.symptoms, ['Fever', 'sore throat']);
+    expect(saved.startedOn, DateUtils.dateOnly(DateTime.now()));
+
+    await tap(tester, find.text('Fever, sore throat'));
+    expect(find.byType(SicknessDetailsScreen), findsOneWidget);
+    expect(find.text('Sickness details'), findsOneWidget);
+    expect(find.text('sore throat'), findsOneWidget);
+    await tap(tester, find.byTooltip('Back'));
+    expect(find.byType(DetailedMemberView), findsOneWidget);
+  });
+
+  testWidgets('sicknesses are listed newest first and can be deleted', (
+    tester,
+  ) async {
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+        sick('b', ['Rash'], DateTime(2026, 6, 5)),
+        sick('c', ['Fever'], DateTime(2026, 3, 5)),
+        sick('d', ['Cold'], DateTime(2025, 3, 5)),
+      ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    double top(String text) => tester.getTopLeft(find.text(text)).dy;
+    expect(top('Rash'), lessThan(top('Fever')));
+    expect(top('Fever'), lessThan(top('Cough')));
+    expect(find.text('Cold'), findsNothing);
+    await tap(tester, find.text('Show all 4'));
+    expect(find.text('Cold'), findsOneWidget);
+
+    await tap(tester, find.text('Rash'));
+    expect(find.text('Jun 5, 2026'), findsOneWidget);
+    await tap(tester, find.text('Delete sickness'));
+    await tap(tester, find.text('Cancel'));
+    expect(storage.sicknesses['1'], hasLength(4));
+    await tap(tester, find.text('Delete sickness'));
+    await tap(tester, find.text('Delete'));
+    expect(storage.sicknesses['1']!.map((s) => s.id), ['a', 'c', 'd']);
+    expect(find.byType(SicknessDetailsScreen), findsNothing);
+    expect(find.text('Rash'), findsNothing);
+  });
+
+  testWidgets('a damaged sickness history is never written over', (
+    tester,
+  ) async {
+    await pumpScreen(tester, FakeStorage([sam])..sicknessesUnreadable = true);
+    await tap(tester, find.text('Sam'));
+    expect(tester.takeException(), isFormatException);
+    expect(find.textContaining("sickness history couldn't"), findsOneWidget);
+    await tap(tester, find.byTooltip('Add sickness'));
+    expect(find.text('Symptoms'), findsNothing);
+  });
+
+  testWidgets('temperature is tracked only for a fever', (tester) async {
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough', 'High fever'], DateTime(2026, 1, 5)),
+        sick('b', ['Rash'], DateTime(2026, 1, 6)),
+      ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Rash'));
+    expect(find.text('Temperature Tracker'), findsNothing);
+    await tap(tester, find.byTooltip('Back'));
+
+    await tap(tester, find.text('Cough, High fever'));
+    expect(find.text('Temperature Tracker'), findsOneWidget);
+    await tap(tester, find.byTooltip('Add temperature'));
+    await type(tester, inputOf('temperature'), '385');
+    await tap(tester, find.text('Save'));
+    expect(find.text('Enter a temperature from 30 to 45'), findsOneWidget);
+    await type(tester, inputOf('temperature'), '38.5');
+    await tap(tester, find.text('°F'));
+    expect(textOf(tester, inputOf('temperature')), '101.3');
+    await tap(tester, find.text('°C'));
+    await tap(tester, find.text('Save'));
+    expect(storage.temperatures['a']!.single.value, 38.5);
+    final shown = find.byKey(const ValueKey('shown-temperature'));
+    expect(tester.widget<Text>(shown).data, '38.5 °C');
+    await tap(tester, shown);
+    expect(find.byType(TrackerChart), findsOneWidget);
+    expect(find.textContaining('date of birth'), findsNothing);
+  });
+
+  testWidgets('photos are added, picked, shared and deleted', (tester) async {
+    final picker = FakePicker();
+    final share = FakeShare();
+    final realPicker = ImagePickerPlatform.instance;
+    final realShare = SharePlatform.instance;
+    ImagePickerPlatform.instance = picker;
+    SharePlatform.instance = share;
+    addTearDown(() {
+      ImagePickerPlatform.instance = realPicker;
+      SharePlatform.instance = realShare;
+    });
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+      ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Cough'));
+    await tap(tester, find.text('Gallery'));
+    expect(find.textContaining('No photos yet'), findsOneWidget);
+
+    // Closing the camera without a photo changes nothing.
+    await tap(tester, find.byTooltip('Add photos'));
+    await tap(tester, find.text('Take a photo'));
+    expect(picker.sources, [ImageSource.camera]);
+    expect(storage.photos, isEmpty);
+
+    await tap(tester, find.text('Details'));
+    picker.next = ['/none/1.jpg'];
+    await tap(tester, find.byTooltip('Add photos'));
+    await tap(tester, find.text('Take a photo'));
+    expect(find.text('1 photo'), findsOneWidget);
+    picker.next = ['/none/3.jpg', '/none/2.jpg'];
+    await tap(tester, find.byTooltip('Add photos'));
+    await tap(tester, find.text('Choose from Photos'));
+    expect(find.text('3 photos'), findsOneWidget);
+    expect(find.text('Gallery (3)'), findsOneWidget);
+
+    Finder photo(int index) => find.byKey(ValueKey('photo-$index'));
+    await tap(tester, photo(1));
+    expect(find.byType(PhotoViewer), findsOneWidget);
+    await tap(tester, find.byTooltip('Close'));
+
+    await tap(tester, find.text('Select'));
+    await tap(tester, find.text('Share'));
+    expect(share.shared, isEmpty);
+    await tap(tester, photo(0));
+    await tap(tester, photo(2));
+    expect(find.text('2 selected'), findsOneWidget);
+    // Backing out of sharing keeps what was picked.
+    share.status = ShareResultStatus.dismissed;
+    await tap(tester, find.text('Share'));
+    expect(share.shared, ['/none/3.jpg', '/none/1.jpg']);
+    expect(find.text('2 selected'), findsOneWidget);
+    share.status = ShareResultStatus.success;
+    await tap(tester, find.text('Share'));
+    expect(find.text('3 photos'), findsOneWidget);
+
+    await tester.longPress(photo(1));
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+    await tap(tester, find.byTooltip('Delete selected photos'));
+    await tap(tester, find.text('Cancel').last);
+    expect(storage.photos['a'], hasLength(3));
+    await tap(tester, find.text('Select all'));
+    expect(find.text('3 selected'), findsOneWidget);
+    await tap(tester, find.text('Select none'));
+    await tap(tester, photo(1));
+    await tap(tester, find.byTooltip('Delete selected photos'));
+    await tap(tester, find.text('Delete'));
+    expect(storage.photos['a'], ['/none/3.jpg', '/none/1.jpg']);
+    expect(find.text('2 photos'), findsOneWidget);
+  });
+
+  testWidgets('the gallery fits a small phone with large text', (tester) async {
+    await pumpScreen(
+      tester,
+      FakeStorage([sam])
+        ..sicknesses['1'] = [
+          sick('a', ['Fever'], DateTime(2026, 1, 5)),
+        ]
+        ..photos['a'] = ['/none/1.jpg', '/none/2.jpg'],
+      size: const Size(320, 568),
+      textScale: 2,
+    );
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Fever'));
+    await tap(tester, find.text('Gallery (2)'));
+    await tap(tester, find.text('Select'));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -200));
+    await tester.pumpAndSettle();
+    await tap(tester, find.byKey(const ValueKey('photo-0')));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+    await tap(tester, find.byTooltip('Add photos'));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sickness screens fit a small phone with large text', (
+    tester,
+  ) async {
+    final long = ['Persistent dry cough', 'Pneumonoultramicroscopic' * 3];
+    await pumpScreen(
+      tester,
+      FakeStorage([sam])
+        ..sicknesses['1'] = [sick('a', long, DateTime(2026, 1, 5))],
+      size: const Size(320, 568),
+      textScale: 2,
+    );
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.byTooltip('Add sickness'));
+    await tap(tester, find.text('Save'));
+    expect(find.text('Choose the date it started'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Symptoms'))).pop();
+    await tester.pumpAndSettle();
+    await tap(tester, find.byKey(const ValueKey('sickness-a')));
+    expect(find.byType(SicknessDetailsScreen), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('fits a small phone with large text', (tester) async {
+    await pumpScreen(
+      tester,
+      FakeStorage([sam]),
+      size: const Size(320, 568),
+      textScale: 2,
+    );
+    expect(tester.takeException(), isNull);
+    await tap(tester, find.byTooltip('Edit Sam'));
+    await tap(tester, find.byKey(const ValueKey('conditions')));
+    await tap(tester, find.text('Other').last);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('lists many members with long names', (tester) async {
+    await pumpScreen(
+      tester,
+      FakeStorage([
+        for (var i = 1; i <= 12; i++)
+          FamilyMember(
+            name: 'Person $i with a very long family name that keeps going',
+            relationship: Relationship.grandparent,
+            dateOfBirth: DateTime(1950),
+            bloodGroup: BloodGroup.abPositive,
+          ),
+      ]),
+      textScale: 1.5,
+    );
+    expect(find.text('12 members'), findsOneWidget);
+    await tester.scrollUntilVisible(find.textContaining('Person 12'), 200);
+    expect(tester.takeException(), isNull);
+  });
+}

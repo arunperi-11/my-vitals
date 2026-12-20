@@ -1,0 +1,354 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:path/path.dart' as p;
+
+import '../family/family_member.dart';
+import '../sickness/sickness.dart';
+import '../tracker/tracker.dart';
+import 'family_storage.dart';
+
+/// Keeps each family member in a folder of their own, named after them, with
+/// their profile in `details.json` and a file for each [Tracker].
+///
+/// Each sickness has a folder inside that, in `Sicknesses`, with its own
+/// `details.json`, temperatures and `Photos`.
+class MemberFolders implements FamilyStorage {
+  MemberFolders(this._findRoot);
+
+  static const _detailsFile = 'details.json';
+
+  /// Folders with these names are half-finished work and safe to clear.
+  static const _newPrefix = '.new-';
+  static const _deletedPrefix = '.deleted-';
+
+  final Future<Directory> Function() _findRoot;
+
+  /// Member id to folder. Looked up on every start, because iOS can move the
+  /// app's files when it updates the app.
+  final Map<String, Directory> _folders = {};
+
+  /// Member and sickness id to the name of the folder in `Sicknesses`.
+  final Map<(String, String), String> _sicknessFolders = {};
+
+  @override
+  Future<({List<FamilyMember> members, int unreadable})> load() async {
+    final root = await _findRoot();
+    await root.create(recursive: true);
+    _folders.clear();
+    final members = <FamilyMember>[];
+    var unreadable = 0;
+    await for (final folder in root.list(followLinks: false)) {
+      if (folder is! Directory) continue;
+      final name = p.basename(folder.path);
+      if (name.startsWith(_newPrefix) || name.startsWith(_deletedPrefix)) {
+        await folder.delete(recursive: true);
+        continue;
+      }
+      final details = File(p.join(folder.path, _detailsFile));
+      if (!await details.exists()) continue; // Not one of ours.
+      try {
+        final json = jsonDecode(await details.readAsString());
+        final member = FamilyMember.fromJson(json as Map<String, Object?>);
+        // A folder copied in the Files app would show the person twice.
+        if (_folders.containsKey(member.id)) continue;
+        _folders[member.id!] = folder;
+        members.add(member);
+      } catch (_) {
+        unreadable++; // Left untouched on disk.
+      }
+    }
+    return (members: members, unreadable: unreadable);
+  }
+
+  @override
+  Future<FamilyMember> save(FamilyMember member) async {
+    final saved = member.withIdentity(
+      member.id ?? _newId(),
+      member.addedAt ?? DateTime.now(),
+    );
+    final folder = _folders[saved.id];
+    if (folder == null || !await folder.exists()) {
+      await _create(saved);
+    } else {
+      await _writeDetails(folder, saved);
+      await _matchName(folder, saved);
+    }
+    return saved;
+  }
+
+  @override
+  Future<void> delete(FamilyMember member) async {
+    final folder = _folders[member.id];
+    if (folder != null && await folder.exists()) {
+      // Renaming first means a half-finished delete can't leave a broken
+      // member behind.
+      final doomed = await folder.rename(
+        p.join(folder.parent.path, '$_deletedPrefix${member.id}'),
+      );
+      await doomed.delete(recursive: true);
+    }
+    _folders.remove(member.id);
+  }
+
+  @override
+  Future<List<TrackerEntry<U>>> loadEntries<U extends Enum>(
+    FamilyMember member,
+    Tracker<U> tracker, {
+    Sickness? sickness,
+  }) => _readList(
+    _placeOf(member, sickness),
+    tracker.file,
+    (json) => TrackerEntry.fromJson(json, tracker.units),
+  );
+
+  @override
+  Future<void> saveEntries<U extends Enum>(
+    FamilyMember member,
+    Tracker<U> tracker,
+    List<TrackerEntry<U>> entries, {
+    Sickness? sickness,
+  }) => _write(_placeOf(member, sickness), tracker.file, [
+    for (final entry in entries) entry.toJson(),
+  ]);
+
+  @override
+  Future<({List<Sickness> sicknesses, int unreadable})> loadSicknesses(
+    FamilyMember member,
+  ) async {
+    final found = await _findSicknesses(member);
+    return await _moveOldSicknesses(member, found.sicknesses)
+        ? _findSicknesses(member)
+        : found;
+  }
+
+  Future<({List<Sickness> sicknesses, int unreadable})> _findSicknesses(
+    FamilyMember member,
+  ) async {
+    final parent = _sicknessesOf(member);
+    final sicknesses = <String, Sickness>{};
+    var unreadable = 0;
+    if (!await parent.exists()) {
+      return (sicknesses: <Sickness>[], unreadable: 0);
+    }
+    await for (final folder in parent.list(followLinks: false)) {
+      if (folder is! Directory) continue;
+      final name = p.basename(folder.path);
+      if (name.startsWith(_newPrefix) || name.startsWith(_deletedPrefix)) {
+        await folder.delete(recursive: true);
+        continue;
+      }
+      try {
+        final file = File(p.join(folder.path, _detailsFile));
+        final json = jsonDecode(await file.readAsString());
+        final sickness = Sickness.fromJson(json as Map<String, Object?>);
+        if (sicknesses.containsKey(sickness.id)) continue;
+        sicknesses[sickness.id] = sickness;
+        _sicknessFolders[(member.id!, sickness.id)] = name;
+      } catch (_) {
+        unreadable++; // Left untouched on disk.
+      }
+    }
+    return (sicknesses: [...sicknesses.values], unreadable: unreadable);
+  }
+
+  /// They were first kept together in one file. Gives each its own folder,
+  /// and says whether there were any. The file goes only once all are moved.
+  Future<bool> _moveOldSicknesses(
+    FamilyMember member,
+    List<Sickness> moved,
+  ) async {
+    const name = 'sicknesses.json';
+    final file = File(p.join(_folderOf(member).path, name));
+    if (!await file.exists()) return false;
+    final old = await _readList(_folderOf(member), name, Sickness.fromJson);
+    for (final sickness in old) {
+      if (moved.any((other) => other.id == sickness.id)) continue;
+      await addSickness(member, sickness);
+    }
+    await file.delete();
+    return true;
+  }
+
+  @override
+  Future<void> addSickness(FamilyMember member, Sickness sickness) async {
+    final parent = _sicknessesOf(member);
+    final draft = Directory(p.join(parent.path, '$_newPrefix${sickness.id}'));
+    await draft.create(recursive: true);
+    final json = sickness.toJson();
+    await _write(draft, _detailsFile, json);
+    final folder = await draft.rename(
+      await _freePath(
+        parent,
+        '${json['startedOn']} ${sickness.symptoms.join(', ')}',
+      ),
+    );
+    _sicknessFolders[(member.id!, sickness.id)] = p.basename(folder.path);
+  }
+
+  @override
+  Future<void> deleteSickness(FamilyMember member, Sickness sickness) async {
+    final folder = _placeOf(member, sickness);
+    if (await folder.exists()) {
+      final doomed = await folder.rename(
+        p.join(folder.parent.path, '$_deletedPrefix${sickness.id}'),
+      );
+      await doomed.delete(recursive: true);
+    }
+    _sicknessFolders.remove((member.id!, sickness.id));
+  }
+
+  @override
+  Future<List<File>> loadPhotos(FamilyMember member, Sickness sickness) async {
+    final folder = _photosOf(member, sickness);
+    if (!await folder.exists()) return [];
+    return [
+      await for (final file in folder.list(followLinks: false))
+        if (file is File && !file.path.endsWith('.new')) file,
+    ]..sort((a, b) => p.basename(b.path).compareTo(p.basename(a.path)));
+  }
+
+  @override
+  Future<void> addPhotos(
+    FamilyMember member,
+    Sickness sickness,
+    List<String> paths,
+  ) async {
+    final folder = _photosOf(member, sickness);
+    await folder.create(recursive: true);
+    var at = DateTime.now();
+    for (final path in paths) {
+      final type = p.extension(path).toLowerCase();
+      // Named by the moment added, so sorting by name sorts by time.
+      File target() => File(
+        p.join(
+          folder.path,
+          '${at.toIso8601String().replaceAll(RegExp('[:.]'), '-')}'
+          '${type.isEmpty ? '.jpg' : type}',
+        ),
+      );
+      while (await target().exists()) {
+        at = at.add(const Duration(milliseconds: 1));
+      }
+      final source = File(path);
+      final copy = await source.copy('${target().path}.new');
+      await copy.rename(target().path);
+      at = at.add(const Duration(milliseconds: 1));
+      try {
+        await source.delete();
+      } on FileSystemException {
+        // Only a temporary copy is left over. iOS clears those.
+      }
+    }
+  }
+
+  @override
+  Future<void> deletePhotos(List<File> photos) async {
+    for (final photo in photos) {
+      if (await photo.exists()) await photo.delete();
+    }
+  }
+
+  /// Empty when there is no such file yet.
+  Future<List<T>> _readList<T>(
+    Directory folder,
+    String name,
+    T Function(Map<String, Object?> json) parse,
+  ) async {
+    final file = File(p.join(folder.path, name));
+    if (!await file.exists()) return [];
+    final json = jsonDecode(await file.readAsString()) as List<Object?>;
+    return [for (final item in json) parse(item as Map<String, Object?>)];
+  }
+
+  Directory _sicknessesOf(FamilyMember member) =>
+      Directory(p.join(_folderOf(member).path, 'Sicknesses'));
+
+  Directory _photosOf(FamilyMember member, Sickness sickness) =>
+      Directory(p.join(_placeOf(member, sickness).path, 'Photos'));
+
+  /// The folder of [sickness], or of [member] when there is none.
+  Directory _placeOf(FamilyMember member, Sickness? sickness) {
+    if (sickness == null) return _folderOf(member);
+    final name = _sicknessFolders[(member.id!, sickness.id)];
+    if (name == null) throw StateError('No folder for this sickness');
+    return Directory(p.join(_sicknessesOf(member).path, name));
+  }
+
+  Directory _folderOf(FamilyMember member) =>
+      _folders[member.id] ?? (throw StateError('No folder for this member'));
+
+  Future<void> _create(FamilyMember member) async {
+    final root = await _findRoot();
+    final draft = Directory(p.join(root.path, '$_newPrefix${member.id}'));
+    await draft.create(recursive: true);
+    await _writeDetails(draft, member);
+    _folders[member.id!] = await draft.rename(
+      await _freePath(root, member.name),
+    );
+  }
+
+  Future<void> _writeDetails(Directory folder, FamilyMember member) =>
+      _write(folder, _detailsFile, member.toJson());
+
+  /// Writes to a second file and swaps it in, so a crash can't leave a
+  /// half-written one.
+  Future<void> _write(Directory folder, String name, Object json) async {
+    final draft = File(p.join(folder.path, '$name.new'));
+    const encoder = JsonEncoder.withIndent('  ');
+    await draft.writeAsString(encoder.convert(json), flush: true);
+    await draft.rename(p.join(folder.path, name));
+  }
+
+  /// Renames the folder after the member's name has changed.
+  Future<void> _matchName(Directory folder, FamilyMember member) async {
+    final wanted = folderNameFor(member.name);
+    final current = p.basename(folder.path);
+    final numbered = RegExp('^${RegExp.escape(wanted)}( \\(\\d+\\))?\$');
+    if (numbered.hasMatch(current)) return;
+    try {
+      _folders[member.id!] = await folder.rename(
+        await _freePath(folder.parent, member.name),
+      );
+    } on FileSystemException {
+      // The details are saved. Only the folder keeps its old name.
+    }
+  }
+
+  Future<String> _freePath(Directory root, String memberName) async {
+    final name = folderNameFor(memberName);
+    var path = p.join(root.path, name);
+    for (var n = 2; await FileSystemEntity.type(path) != _notFound; n++) {
+      path = p.join(root.path, '$name ($n)');
+    }
+    return path;
+  }
+
+  static const _notFound = FileSystemEntityType.notFound;
+
+  static String _newId() {
+    final random = Random.secure();
+    return [
+      for (var i = 0; i < 8; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+  }
+}
+
+/// [name] without anything a folder name can't hold.
+String folderNameFor(String name) {
+  final cleaned = name
+      .replaceAll(RegExp(r'[\x00-\x1f\x7f/\\:*?"<>|]'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(RegExp(r'^[. ]+|[. ]+$'), '');
+  final short = StringBuffer();
+  var bytes = 0;
+  for (final rune in cleaned.runes) {
+    final character = String.fromCharCode(rune);
+    bytes += utf8.encode(character).length;
+    if (bytes > 200) break;
+    short.write(character);
+  }
+  return short.isEmpty ? 'Member' : short.toString().trim();
+}
