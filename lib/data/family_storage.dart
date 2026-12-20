@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import '../family/family_member.dart';
+import '../sickness/note.dart';
 import '../sickness/sickness.dart';
 import '../tracker/tracker.dart';
 
@@ -37,8 +38,28 @@ abstract interface class FamilyStorage {
 
   Future<void> addSickness(FamilyMember member, Sickness sickness);
 
+  /// Saves changes to [sickness]. Everything kept for it stays.
+  Future<void> updateSickness(FamilyMember member, Sickness sickness);
+
   /// Deletes [sickness] with everything kept for it.
   Future<void> deleteSickness(FamilyMember member, Sickness sickness);
+
+  /// Every note of [sickness], oldest first. Throws when they can't be read.
+  Future<List<Note>> loadNotes(FamilyMember member, Sickness sickness);
+
+  /// Adds [note]. A voice message comes with the path of its [recording],
+  /// which is moved in.
+  Future<void> addNote(
+    FamilyMember member,
+    Sickness sickness,
+    Note note, {
+    String? recording,
+  });
+
+  Future<void> deleteNote(FamilyMember member, Sickness sickness, Note note);
+
+  /// Where the recording of a voice message is.
+  File voiceFile(FamilyMember member, Sickness sickness, Note note);
 
   /// Every photo of [sickness], newest first.
   Future<List<File>> loadPhotos(FamilyMember member, Sickness sickness);

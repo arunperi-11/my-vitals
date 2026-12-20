@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../data/family_storage.dart';
+import '../sickness/note.dart';
 import '../sickness/sickness.dart';
 import '../tracker/tracker.dart';
 import 'family_member.dart';
@@ -58,8 +59,27 @@ class FamilyStore extends ChangeNotifier {
   Future<void> addSickness(FamilyMember member, Sickness sickness) =>
       _storage.addSickness(member, sickness);
 
+  Future<void> updateSickness(FamilyMember member, Sickness sickness) =>
+      _storage.updateSickness(member, sickness);
+
   Future<void> deleteSickness(FamilyMember member, Sickness sickness) =>
       _storage.deleteSickness(member, sickness);
+
+  Future<List<Note>> loadNotes(FamilyMember member, Sickness sickness) =>
+      _storage.loadNotes(member, sickness);
+
+  Future<void> addNote(
+    FamilyMember member,
+    Sickness sickness,
+    Note note, {
+    String? recording,
+  }) => _storage.addNote(member, sickness, note, recording: recording);
+
+  Future<void> deleteNote(FamilyMember member, Sickness sickness, Note note) =>
+      _storage.deleteNote(member, sickness, note);
+
+  File voiceFile(FamilyMember member, Sickness sickness, Note note) =>
+      _storage.voiceFile(member, sickness, note);
 
   Future<List<File>> loadPhotos(FamilyMember member, Sickness sickness) =>
       _storage.loadPhotos(member, sickness);

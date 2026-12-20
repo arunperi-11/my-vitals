@@ -7,6 +7,7 @@ class SectionHeading extends StatelessWidget {
     required this.title,
     required this.addTooltip,
     required this.onAdd,
+    this.extra,
   });
 
   final String title;
@@ -14,6 +15,9 @@ class SectionHeading extends StatelessWidget {
 
   /// Null turns the button off.
   final VoidCallback? onAdd;
+
+  /// A second button, before the + one.
+  final Widget? extra;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -27,6 +31,7 @@ class SectionHeading extends StatelessWidget {
           ),
         ),
       ),
+      ?extra,
       IconButton.filled(
         onPressed: onAdd,
         tooltip: addTooltip,

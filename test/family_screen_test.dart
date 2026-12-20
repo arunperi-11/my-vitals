@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:my_vitals/app_version.dart';
 import 'package:my_vitals/data/family_storage.dart';
 import 'package:my_vitals/family/conditions_field.dart';
 import 'package:my_vitals/family/family_member.dart';
@@ -14,7 +16,9 @@ import 'package:my_vitals/family/member_avatar.dart';
 import 'package:my_vitals/family/member_form_screen.dart';
 import 'package:my_vitals/family/detailed_member_view.dart';
 import 'package:my_vitals/family/typed_list.dart';
+import 'package:my_vitals/sickness/note.dart';
 import 'package:my_vitals/sickness/sickness.dart';
+import 'package:my_vitals/sickness/voice.dart';
 import 'package:my_vitals/sickness/sickness_details_screen.dart';
 import 'package:my_vitals/theme/app_background.dart';
 import 'package:my_vitals/theme/app_theme.dart';
@@ -42,6 +46,8 @@ class FakeStorage implements FamilyStorage {
   bool sicknessesUnreadable = false;
   final Map<String, List<TrackerEntry>> temperatures = {};
   final Map<String, List<String>> photos = {};
+  final Map<String, List<Note>> notes = {};
+  final recordings = <String>[];
 
   FamilyMember _put(FamilyMember member) {
     final n = ++_count;
@@ -121,6 +127,43 @@ class FakeStorage implements FamilyStorage {
   }
 
   @override
+  Future<void> updateSickness(FamilyMember member, Sickness sickness) async {
+    if (failing) throw StateError('disk full');
+    final held = sicknesses[member.id]!;
+    held[held.indexWhere((other) => other.id == sickness.id)] = sickness;
+  }
+
+  @override
+  Future<List<Note>> loadNotes(FamilyMember member, Sickness sickness) async =>
+      [...?notes[sickness.id]];
+
+  @override
+  Future<void> addNote(
+    FamilyMember member,
+    Sickness sickness,
+    Note note, {
+    String? recording,
+  }) async {
+    if (failing) throw StateError('disk full');
+    notes.putIfAbsent(sickness.id, () => []).add(note);
+    if (recording != null) recordings.add(recording);
+  }
+
+  @override
+  Future<void> deleteNote(
+    FamilyMember member,
+    Sickness sickness,
+    Note note,
+  ) async {
+    if (failing) throw StateError('disk error');
+    notes[sickness.id]!.removeWhere((other) => other.id == note.id);
+  }
+
+  @override
+  File voiceFile(FamilyMember member, Sickness sickness, Note note) =>
+      File('/none/${note.voice}');
+
+  @override
   Future<void> deleteSickness(FamilyMember member, Sickness sickness) async {
     if (failing) throw StateError('disk error');
     sicknesses[member.id]!.removeWhere((other) => other.id == sickness.id);
@@ -179,6 +222,71 @@ class FakeShare extends SharePlatform with MockPlatformInterfaceMixin {
     shared = [for (final file in params.files!) file.path];
     return ShareResult('', status);
   }
+}
+
+class FakeRecorder implements VoiceRecorder {
+  final states = StreamController<bool>.broadcast();
+  final calls = <String>[];
+  bool allowed = true;
+
+  @override
+  Future<bool> isAllowed() async => allowed;
+
+  @override
+  Stream<bool> get recording => states.stream;
+
+  Future<void> _call(String name, [bool? state]) async {
+    calls.add(name);
+    if (state != null) states.add(state);
+  }
+
+  @override
+  Future<void> start(String path) => _call('start', true);
+
+  @override
+  Future<void> pause() => _call('pause', false);
+
+  @override
+  Future<void> resume() => _call('resume', true);
+
+  @override
+  Future<void> stop() => _call('stop', false);
+
+  @override
+  Future<void> cancel() => _call('cancel', false);
+
+  @override
+  Future<void> dispose() => _call('dispose');
+}
+
+class FakePlayer implements VoicePlayer {
+  final calls = <String>[];
+  final positions = StreamController<Duration>.broadcast();
+  final ends = StreamController<void>.broadcast();
+
+  @override
+  Stream<Duration> get position => positions.stream;
+
+  @override
+  Stream<void> get finished => ends.stream;
+
+  @override
+  Future<void> play(String path) async => calls.add('play $path');
+
+  @override
+  Future<void> pause() async => calls.add('pause');
+
+  @override
+  Future<void> resume() async => calls.add('resume');
+
+  @override
+  Future<void> stop() async => calls.add('stop');
+
+  @override
+  Future<void> seek(Duration position) async => calls.add('seek');
+
+  @override
+  Future<void> dispose() async => calls.add('dispose');
 }
 
 void main() {
@@ -929,6 +1037,172 @@ void main() {
     expect(find.text('Symptoms'), findsNothing);
   });
 
+  testWidgets('symptoms can be edited', (tester) async {
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+      ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Cough'));
+    expect(find.text('Temperature Tracker'), findsNothing);
+
+    final symptoms = find.byKey(const ValueKey('symptoms'));
+    Future<void> change(String text) async {
+      await tap(tester, find.byTooltip('Edit symptoms'));
+      await type(tester, symptoms, text);
+      await tap(tester, find.text('Save'));
+    }
+
+    await tap(tester, find.byTooltip('Edit symptoms'));
+    expect(find.text('Edit sickness'), findsOneWidget);
+    expect(textOf(tester, symptoms), 'Cough');
+    await type(tester, symptoms, '');
+    await tap(tester, find.text('Save'));
+    expect(find.text('Enter at least one symptom'), findsOneWidget);
+    await type(tester, symptoms, 'Dry cough, Fever');
+    await tap(tester, find.text('Save'));
+    final saved = storage.sicknesses['1']!.single;
+    expect((saved.id, saved.startedOn), ('a', DateTime(2026, 1, 5)));
+    expect(saved.symptoms, ['Dry cough', 'Fever']);
+    expect(find.text('Temperature Tracker'), findsOneWidget);
+
+    // Without temperatures the tracker goes with the fever. With some it
+    // stays, so they can still be seen.
+    await change('Rash');
+    expect(find.text('Temperature Tracker'), findsNothing);
+    await change('Fever');
+    await tap(tester, find.byTooltip('Add temperature'));
+    await type(tester, inputOf('temperature'), '39');
+    await tap(tester, find.text('Save'));
+    await change('Rash');
+    expect(find.text('39 °C'), findsOneWidget);
+
+    await tap(tester, find.byTooltip('Back'));
+    expect(find.text('Rash'), findsOneWidget);
+    expect(find.text('Cough'), findsNothing);
+  });
+
+  testWidgets('notes are typed and deleted', (tester) async {
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+      ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Cough'));
+    await tap(tester, find.byTooltip('Add note'));
+    await tap(tester, find.text('Save'));
+    expect(find.text('Type a note'), findsOneWidget);
+    await type(tester, find.byKey(const ValueKey('note')), ' Took syrup ');
+    storage.failing = true;
+    await tap(tester, find.text('Save'));
+    expect(tester.takeException(), isStateError);
+    expect(find.text("Couldn't save. Please try again."), findsOneWidget);
+    storage.failing = false;
+    await tap(tester, find.text('Save'));
+    expect(storage.notes['a']!.single.text, 'Took syrup');
+    expect(find.text('Took syrup'), findsOneWidget);
+
+    await tap(tester, find.byIcon(Icons.delete_outline_rounded).first);
+    expect(find.text('Delete note?'), findsOneWidget);
+    await tap(tester, find.text('Cancel'));
+    expect(storage.notes['a'], hasLength(1));
+    await tap(tester, find.byIcon(Icons.delete_outline_rounded).first);
+    await tap(tester, find.text('Delete'));
+    expect(storage.notes['a'], isEmpty);
+    expect(find.textContaining('No notes yet'), findsOneWidget);
+  });
+
+  testWidgets('voice messages are recorded, played and deleted', (
+    tester,
+  ) async {
+    final realRecorder = newVoiceRecorder;
+    final realPlayer = newVoicePlayer;
+    addTearDown(() {
+      newVoiceRecorder = realRecorder;
+      newVoicePlayer = realPlayer;
+    });
+    var recorder = FakeRecorder();
+    final player = FakePlayer();
+    newVoiceRecorder = () => recorder;
+    newVoicePlayer = () => player;
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+      ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Cough'));
+    final mic = find.byTooltip('Record voice message');
+
+    Future<void> press(Finder target) async {
+      // The running clock never settles.
+      await tester.tap(target);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+    }
+
+    recorder.allowed = false;
+    await press(mic);
+    expect(find.textContaining('allow the microphone'), findsOneWidget);
+    await press(find.text('Close'));
+    expect(recorder.calls, ['dispose']);
+
+    recorder = FakeRecorder();
+    await press(mic);
+    expect(find.text('Recording'), findsOneWidget);
+    await press(find.byTooltip('Pause'));
+    expect(find.text('Paused'), findsOneWidget);
+    await press(find.byTooltip('Resume'));
+    // A stray tap outside doesn't lose the message.
+    await tester.tapAt(const Offset(200, 20));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Recording'), findsOneWidget);
+    await press(find.text('Discard'));
+    expect(recorder.calls, ['start', 'pause', 'resume', 'cancel', 'dispose']);
+    expect(storage.notes, isEmpty);
+
+    recorder = FakeRecorder();
+    await press(mic);
+    storage.failing = true;
+    await press(find.text('Stop and save'));
+    expect(tester.takeException(), isStateError);
+    expect(find.text("Couldn't save. Please try again."), findsOneWidget);
+    storage.failing = false;
+    await press(find.text('Stop and save'));
+    expect(recorder.calls, ['start', 'stop', 'dispose']);
+    expect(storage.recordings, hasLength(1));
+    expect(find.text('Voice message'), findsOneWidget);
+
+    final id = storage.notes['a']!.single.id;
+    await tap(tester, find.byTooltip('Play voice message'));
+    expect(player.calls, ['play /none/$id.m4a']);
+    expect(find.byType(Slider), findsOneWidget);
+    await tap(tester, find.byTooltip('Pause voice message'));
+    await tap(tester, find.byTooltip('Play voice message'));
+    expect(player.calls.skip(1), ['pause', 'resume']);
+    player.ends.add(null);
+    await tester.pumpAndSettle();
+    expect(find.byType(Slider), findsNothing);
+
+    await tap(tester, find.byTooltip('Play voice message'));
+    await tap(tester, find.byIcon(Icons.delete_outline_rounded).first);
+    expect(find.text('Delete voice message?'), findsOneWidget);
+    await tap(tester, find.text('Delete'));
+    expect(player.calls.last, 'stop');
+    expect(storage.notes['a'], isEmpty);
+    await tap(tester, find.byTooltip('Back'));
+    expect(player.calls.last, 'dispose');
+  });
+
+  test('lengths of voice messages', () {
+    expect(formatLength(const Duration(milliseconds: 5900)), '0:05');
+    expect(formatLength(const Duration(seconds: 65)), '1:05');
+    expect(formatLength(const Duration(seconds: 3725)), '1:02:05');
+  });
+
   testWidgets('temperature is tracked only for a fever', (tester) async {
     final storage = FakeStorage([sam])
       ..sicknesses['1'] = [
@@ -1066,7 +1340,11 @@ void main() {
     await pumpScreen(
       tester,
       FakeStorage([sam])
-        ..sicknesses['1'] = [sick('a', long, DateTime(2026, 1, 5))],
+        ..sicknesses['1'] = [sick('a', long, DateTime(2026, 1, 5))]
+        ..notes['a'] = [
+          Note.typed('Pneumonoultramicroscopic' * 4),
+          Note.spoken(const Duration(hours: 1)),
+        ],
       size: const Size(320, 568),
       textScale: 2,
     );
@@ -1078,6 +1356,9 @@ void main() {
     await tester.pumpAndSettle();
     await tap(tester, find.byKey(const ValueKey('sickness-a')));
     expect(find.byType(SicknessDetailsScreen), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Play voice message'));
+    await tap(tester, find.byTooltip('Add note'));
+    await tap(tester, find.text('Save'));
     expect(tester.takeException(), isNull);
   });
 
@@ -1095,6 +1376,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test('the version shown is the version released', () {
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    expect(pubspec, contains('\nversion: $appVersion.0+'));
+    final changes = File('CHANGELOG.md').readAsStringSync();
+    expect(changes, startsWith('# Changes\n\n## v$appVersion\n'));
+  });
+
   testWidgets('lists many members with long names', (tester) async {
     await pumpScreen(
       tester,
@@ -1110,6 +1398,8 @@ void main() {
       textScale: 1.5,
     );
     expect(find.text('12 members'), findsOneWidget);
+    // Always in view, however long the list is.
+    expect(find.text('v$appVersion').hitTestable(), findsOneWidget);
     await tester.scrollUntilVisible(find.textContaining('Person 12'), 200);
     expect(tester.takeException(), isNull);
   });

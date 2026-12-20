@@ -20,6 +20,17 @@ class Sickness {
     );
   }
 
+  /// The same sickness after editing. Everything kept for it stays with it.
+  Sickness edited({
+    required List<String> symptoms,
+    required DateTime startedOn,
+  }) => Sickness(
+    id: id,
+    symptoms: symptoms,
+    startedOn: startedOn,
+    addedAt: addedAt,
+  );
+
   final String id;
   final List<String> symptoms;
 

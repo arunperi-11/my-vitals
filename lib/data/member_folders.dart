@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:path/path.dart' as p;
 
 import '../family/family_member.dart';
+import '../sickness/note.dart';
 import '../sickness/sickness.dart';
 import '../tracker/tracker.dart';
 import 'family_storage.dart';
@@ -13,7 +14,7 @@ import 'family_storage.dart';
 /// their profile in `details.json` and a file for each [Tracker].
 ///
 /// Each sickness has a folder inside that, in `Sicknesses`, with its own
-/// `details.json`, temperatures and `Photos`.
+/// `details.json`, temperatures, notes, `Voice` messages and `Photos`.
 class MemberFolders implements FamilyStorage {
   MemberFolders(this._findRoot);
 
@@ -176,16 +177,74 @@ class MemberFolders implements FamilyStorage {
     final parent = _sicknessesOf(member);
     final draft = Directory(p.join(parent.path, '$_newPrefix${sickness.id}'));
     await draft.create(recursive: true);
-    final json = sickness.toJson();
-    await _write(draft, _detailsFile, json);
+    await _write(draft, _detailsFile, sickness.toJson());
     final folder = await draft.rename(
-      await _freePath(
-        parent,
-        '${json['startedOn']} ${sickness.symptoms.join(', ')}',
-      ),
+      await _freePath(parent, _labelOf(sickness)),
     );
     _sicknessFolders[(member.id!, sickness.id)] = p.basename(folder.path);
   }
+
+  static String _labelOf(Sickness sickness) =>
+      '${sickness.toJson()['startedOn']} ${sickness.symptoms.join(', ')}';
+
+  @override
+  Future<void> updateSickness(FamilyMember member, Sickness sickness) async {
+    final folder = _placeOf(member, sickness);
+    await _write(folder, _detailsFile, sickness.toJson());
+    final named = await _renamedTo(folder, _labelOf(sickness));
+    _sicknessFolders[(member.id!, sickness.id)] = p.basename(named.path);
+  }
+
+  static const _notesFile = 'notes.json';
+
+  @override
+  Future<List<Note>> loadNotes(FamilyMember member, Sickness sickness) =>
+      _readList(_placeOf(member, sickness), _notesFile, Note.fromJson);
+
+  @override
+  Future<void> addNote(
+    FamilyMember member,
+    Sickness sickness,
+    Note note, {
+    String? recording,
+  }) async {
+    final notes = await loadNotes(member, sickness);
+    if (recording != null) {
+      final target = voiceFile(member, sickness, note);
+      await target.parent.create(recursive: true);
+      await _copyIn(File(recording), target);
+    }
+    await _writeNotes(member, sickness, [...notes, note]);
+    // Kept until now, so that saving can be tried again.
+    if (recording != null) await _discard(File(recording));
+  }
+
+  @override
+  Future<void> deleteNote(
+    FamilyMember member,
+    Sickness sickness,
+    Note note,
+  ) async {
+    final notes = await loadNotes(member, sickness);
+    await _writeNotes(member, sickness, [
+      ...notes.where((other) => other.id != note.id),
+    ]);
+    if (note.voice == null) return;
+    final voice = voiceFile(member, sickness, note);
+    if (await voice.exists()) await voice.delete();
+  }
+
+  Future<void> _writeNotes(
+    FamilyMember member,
+    Sickness sickness,
+    List<Note> notes,
+  ) => _write(_placeOf(member, sickness), _notesFile, [
+    for (final note in notes) note.toJson(),
+  ]);
+
+  @override
+  File voiceFile(FamilyMember member, Sickness sickness, Note note) =>
+      File(p.join(_placeOf(member, sickness).path, 'Voice', note.voice));
 
   @override
   Future<void> deleteSickness(FamilyMember member, Sickness sickness) async {
@@ -232,14 +291,24 @@ class MemberFolders implements FamilyStorage {
         at = at.add(const Duration(milliseconds: 1));
       }
       final source = File(path);
-      final copy = await source.copy('${target().path}.new');
-      await copy.rename(target().path);
+      await _copyIn(source, target());
       at = at.add(const Duration(milliseconds: 1));
-      try {
-        await source.delete();
-      } on FileSystemException {
-        // Only a temporary copy is left over. iOS clears those.
-      }
+      await _discard(source);
+    }
+  }
+
+  /// Copies under another name first, so a crash can't leave half a file.
+  Future<void> _copyIn(File source, File target) async {
+    final copy = await source.copy('${target.path}.new');
+    await copy.rename(target.path);
+  }
+
+  /// Removes a temporary file. iOS clears any that are left over.
+  Future<void> _discard(File file) async {
+    try {
+      await file.delete();
+    } on FileSystemException {
+      // Harmless.
     }
   }
 
@@ -302,17 +371,20 @@ class MemberFolders implements FamilyStorage {
   }
 
   /// Renames the folder after the member's name has changed.
-  Future<void> _matchName(Directory folder, FamilyMember member) async {
-    final wanted = folderNameFor(member.name);
+  Future<void> _matchName(Directory folder, FamilyMember member) async =>
+      _folders[member.id!] = await _renamedTo(folder, member.name);
+
+  /// [folder] once it is named after [label]. The details are already saved,
+  /// so if it can't be renamed it only keeps its old name.
+  Future<Directory> _renamedTo(Directory folder, String label) async {
+    final wanted = folderNameFor(label);
     final current = p.basename(folder.path);
     final numbered = RegExp('^${RegExp.escape(wanted)}( \\(\\d+\\))?\$');
-    if (numbered.hasMatch(current)) return;
+    if (numbered.hasMatch(current)) return folder;
     try {
-      _folders[member.id!] = await folder.rename(
-        await _freePath(folder.parent, member.name),
-      );
+      return await folder.rename(await _freePath(folder.parent, label));
     } on FileSystemException {
-      // The details are saved. Only the folder keeps its old name.
+      return folder;
     }
   }
 

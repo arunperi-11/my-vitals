@@ -7,7 +7,7 @@ import '../family/family_store.dart';
 import '../family/form_parts.dart';
 import '../theme/app_colors.dart';
 import '../theme/section_heading.dart';
-import 'add_sickness_sheet.dart';
+import 'sickness_sheet.dart';
 import 'sickness.dart';
 import 'sickness_details_screen.dart';
 
@@ -67,6 +67,16 @@ class _SicknessSectionState extends State<SicknessSection> {
     }
   }
 
+  void _showEdited(Sickness edited) {
+    if (!mounted) return;
+    setState(
+      () => _sicknesses = _sorted([
+        for (final other in _sicknesses ?? const <Sickness>[])
+          other.id == edited.id ? edited : other,
+      ]),
+    );
+  }
+
   Future<void> _open(Sickness sickness) async {
     final deleted = await Navigator.of(context).push(
       MaterialPageRoute<bool>(
@@ -74,6 +84,7 @@ class _SicknessSectionState extends State<SicknessSection> {
           store: widget.store,
           member: widget.member,
           sickness: sickness,
+          onEdited: _showEdited,
         ),
       ),
     );
@@ -96,7 +107,7 @@ class _SicknessSectionState extends State<SicknessSection> {
           addTooltip: 'Add sickness',
           onAdd: sicknesses == null
               ? null
-              : () => showAddSicknessSheet(
+              : () => showSicknessSheet(
                   context,
                   member: widget.member,
                   onSave: _add,

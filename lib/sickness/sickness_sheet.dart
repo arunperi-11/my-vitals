@@ -7,10 +7,12 @@ import '../family/typed_list.dart';
 import '../theme/app_colors.dart';
 import 'sickness.dart';
 
-/// Asks for the symptoms and the day they started.
-Future<void> showAddSicknessSheet(
+/// Asks for the symptoms and the day they started, or for changes to them when
+/// [editing].
+Future<void> showSicknessSheet(
   BuildContext context, {
   required FamilyMember member,
+  Sickness? editing,
   required Future<void> Function(Sickness sickness) onSave,
 }) => showModalBottomSheet<void>(
   context: context,
@@ -18,22 +20,30 @@ Future<void> showAddSicknessSheet(
   useSafeArea: true,
   showDragHandle: true,
   backgroundColor: AppColors.mist,
-  builder: (_) => _AddSicknessSheet(member: member, onSave: onSave),
+  builder: (_) =>
+      _SicknessSheet(member: member, editing: editing, onSave: onSave),
 );
 
-class _AddSicknessSheet extends StatefulWidget {
-  const _AddSicknessSheet({required this.member, required this.onSave});
+class _SicknessSheet extends StatefulWidget {
+  const _SicknessSheet({
+    required this.member,
+    required this.editing,
+    required this.onSave,
+  });
 
   final FamilyMember member;
+  final Sickness? editing;
   final Future<void> Function(Sickness sickness) onSave;
 
   @override
-  State<_AddSicknessSheet> createState() => _AddSicknessSheetState();
+  State<_SicknessSheet> createState() => _SicknessSheetState();
 }
 
-class _AddSicknessSheetState extends State<_AddSicknessSheet> {
-  final _typed = TextEditingController();
-  DateTime? _startedOn;
+class _SicknessSheetState extends State<_SicknessSheet> {
+  late final _typed = TextEditingController(
+    text: widget.editing?.symptoms.join(', '),
+  );
+  late DateTime? _startedOn = widget.editing?.startedOn;
   bool _checked = false;
   bool _busy = false;
   bool _failed = false;
@@ -69,7 +79,8 @@ class _AddSicknessSheetState extends State<_AddSicknessSheet> {
     setState(() => _busy = true);
     try {
       await widget.onSave(
-        Sickness.create(symptoms: symptoms, startedOn: startedOn),
+        widget.editing?.edited(symptoms: symptoms, startedOn: startedOn) ??
+            Sickness.create(symptoms: symptoms, startedOn: startedOn),
       );
     } catch (error, stack) {
       FlutterError.reportError(
@@ -101,9 +112,9 @@ class _AddSicknessSheetState extends State<_AddSicknessSheet> {
         children: [
           Semantics(
             header: true,
-            child: const Text(
-              'Add sickness',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+            child: Text(
+              widget.editing == null ? 'Add sickness' : 'Edit sickness',
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
             ),
           ),
           const FieldLabel('Symptoms'),

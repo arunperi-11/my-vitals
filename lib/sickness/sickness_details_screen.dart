@@ -13,8 +13,10 @@ import '../theme/confirm_dialog.dart';
 import '../theme/detail_screen.dart';
 import '../tracker/tracker.dart';
 import '../tracker/tracker_section.dart';
+import 'notes_section.dart';
 import 'photo_gallery.dart';
 import 'sickness.dart';
+import 'sickness_sheet.dart';
 
 /// Screen 4, "Sickness details": one sickness, opened from the DMV. Closes with
 /// true when it was deleted.
@@ -24,11 +26,15 @@ class SicknessDetailsScreen extends StatefulWidget {
     required this.store,
     required this.member,
     required this.sickness,
+    required this.onEdited,
   });
 
   final FamilyStore store;
   final FamilyMember member;
   final Sickness sickness;
+
+  /// Told of every change to [sickness].
+  final ValueChanged<Sickness> onEdited;
 
   @override
   State<SicknessDetailsScreen> createState() => _SicknessDetailsScreenState();
@@ -41,6 +47,11 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
   late final _tabs = TabController(length: 2, vsync: this)
     ..addListener(() => setState(() {}));
 
+  late Sickness _sickness = widget.sickness;
+
+  /// Keeps temperatures in view if the fever is taken off the symptoms.
+  bool _hasTemperatures = false;
+
   /// Null until read.
   List<File>? _photos;
   bool _busy = false;
@@ -50,6 +61,7 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
   void initState() {
     super.initState();
     unawaited(_loadPhotos());
+    if (!_sickness.hasFever) unawaited(_checkTemperatures());
   }
 
   @override
@@ -58,12 +70,39 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
     super.dispose();
   }
 
+  Future<void> _checkTemperatures() async {
+    var any = true;
+    try {
+      final entries = await widget.store.loadEntries(
+        widget.member,
+        temperatureTracker,
+        sickness: _sickness,
+      );
+      any = entries.isNotEmpty;
+    } catch (_) {
+      // The tracker itself says that they can't be read.
+    }
+    if (mounted) setState(() => _hasTemperatures = any);
+  }
+
+  Future<void> _edit() => showSicknessSheet(
+    context,
+    member: widget.member,
+    editing: _sickness,
+    onSave: (edited) async {
+      await widget.store.updateSickness(widget.member, edited);
+      widget.onEdited(edited);
+      await _checkTemperatures();
+      if (!mounted) return;
+      setState(() => _sickness = edited);
+      // Their folder may have a new name.
+      await _loadPhotos();
+    },
+  );
+
   Future<void> _loadPhotos() async {
     try {
-      final photos = await widget.store.loadPhotos(
-        widget.member,
-        widget.sickness,
-      );
+      final photos = await widget.store.loadPhotos(widget.member, _sickness);
       if (mounted) setState(() => _photos = photos);
     } catch (error, stack) {
       _report(error, stack, "The photos couldn't be read.");
@@ -144,7 +183,7 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
     if (picked.isEmpty || !mounted) return;
     _tabs.animateTo(_galleryTab);
     try {
-      await widget.store.addPhotos(widget.member, widget.sickness, [
+      await widget.store.addPhotos(widget.member, _sickness, [
         for (final photo in picked) photo.path,
       ]);
     } catch (error, stack) {
@@ -166,8 +205,8 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
       context,
       title: 'Delete sickness?',
       message:
-          'This permanently deletes this sickness with its temperatures and '
-          "photos. It can't be undone.",
+          'This permanently deletes this sickness with its temperatures, '
+          "notes and photos. It can't be undone.",
       action: 'Delete',
     );
     if (!confirmed || !mounted) return;
@@ -176,7 +215,7 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
       _failed = false;
     });
     try {
-      await widget.store.deleteSickness(widget.member, widget.sickness);
+      await widget.store.deleteSickness(widget.member, _sickness);
     } catch (error, stack) {
       FlutterError.reportError(
         FlutterErrorDetails(exception: error, stack: stack),
@@ -233,7 +272,7 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
   }
 
   Widget _buildDetails() {
-    final sickness = widget.sickness;
+    final sickness = _sickness;
     final age = widget.member.exactAgeOn(sickness.startedOn);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -248,8 +287,16 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
               children: [
                 _buildDetail('Member', widget.member.name),
                 const SizedBox(height: 16),
-                const _Label('Symptoms'),
-                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Expanded(child: _Label('Symptoms')),
+                    IconButton(
+                      onPressed: _busy ? null : _edit,
+                      tooltip: 'Edit symptoms',
+                      icon: const Icon(Icons.edit_outlined, size: 20),
+                    ),
+                  ],
+                ),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -288,7 +335,7 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
             ),
           ),
         ),
-        if (sickness.hasFever) ...[
+        if (sickness.hasFever || _hasTemperatures) ...[
           const SizedBox(height: 24),
           TrackerSection(
             tracker: temperatureTracker,
@@ -297,6 +344,12 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
             sickness: sickness,
           ),
         ],
+        const SizedBox(height: 24),
+        NotesSection(
+          store: widget.store,
+          member: widget.member,
+          sickness: sickness,
+        ),
         if (_failed) const ErrorText("Couldn't delete. Please try again."),
         const SizedBox(height: 16),
         TextButton.icon(

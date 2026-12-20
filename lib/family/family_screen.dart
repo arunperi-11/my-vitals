@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app_version.dart';
 import '../theme/app_background.dart';
 import '../theme/app_colors.dart';
 import 'family_store.dart';
@@ -24,6 +25,16 @@ class FamilyScreen extends StatelessWidget {
       child: AppBackground(
         child: Scaffold(
           backgroundColor: Colors.transparent,
+          bottomNavigationBar: const SafeArea(
+            top: false,
+            minimum: EdgeInsets.only(bottom: 8),
+            child: Text(
+              'v$appVersion',
+              textAlign: TextAlign.center,
+              semanticsLabel: 'Version $appVersion',
+              style: TextStyle(fontSize: 13, color: AppColors.inkSoft),
+            ),
+          ),
           body: SafeArea(
             bottom: false,
             child: Center(
@@ -34,12 +45,7 @@ class FamilyScreen extends StatelessWidget {
                   builder: (context, _) {
                     final members = store.members;
                     return ListView(
-                      padding: EdgeInsets.fromLTRB(
-                        24,
-                        12,
-                        24,
-                        24 + MediaQuery.paddingOf(context).bottom,
-                      ),
+                      padding: const EdgeInsets.fromLTRB(24, 12, 24, 12),
                       children: [
                         _Header(onAdd: addMember),
                         const SizedBox(height: 28),

@@ -6,6 +6,7 @@ import 'package:my_vitals/data/member_folders.dart';
 import 'package:my_vitals/data/old_database.dart';
 import 'package:my_vitals/family/family_member.dart';
 import 'package:my_vitals/family/family_store.dart';
+import 'package:my_vitals/sickness/note.dart';
 import 'package:my_vitals/sickness/sickness.dart';
 import 'package:my_vitals/tracker/tracker.dart';
 import 'package:path/path.dart' as p;
@@ -183,6 +184,83 @@ void main() {
     await reopened.deleteSickness(member, fever);
     expect(Directory(folder).existsSync(), isFalse);
     expect((await reopened.loadSicknesses(member)).sicknesses, hasLength(1));
+  });
+
+  test('editing a sickness keeps everything kept for it', () async {
+    final storage = open();
+    final sam = await storage.save(person('Sam'));
+    final cough = sick(['Cough']);
+    await storage.addSickness(sam, cough);
+    final photo = File(p.join(root.path, 'a.jpg'))..writeAsStringSync('photo');
+    await storage.addPhotos(sam, cough, [photo.path]);
+    final typed = Note.typed('Rest, and "fluids"\nTwice');
+    await storage.addNote(sam, cough, typed);
+
+    final edited = cough.edited(
+      symptoms: ['Cough', 'Fever'],
+      startedOn: DateTime(2026, 2, 27),
+    );
+    await storage.updateSickness(sam, edited);
+    await storage.updateSickness(sam, edited);
+    final home = Directory(p.join(root.path, 'Sam', 'Sicknesses'));
+    expect(home.listSync().map((f) => p.basename(f.path)), [
+      '2026-02-27 Cough, Fever',
+    ]);
+
+    final reopened = open();
+    final member = (await reopened.load()).members.single;
+    final loaded = (await reopened.loadSicknesses(member)).sicknesses.single;
+    expect(loaded.toJson(), edited.toJson());
+    expect(loaded.id, cough.id);
+    expect(await reopened.loadPhotos(member, loaded), hasLength(1));
+    final note = (await reopened.loadNotes(member, loaded)).single;
+    expect(note.toJson(), typed.toJson());
+  });
+
+  test('voice messages are moved in, and deleted with their file', () async {
+    final storage = open();
+    final sam = await storage.save(person('Sam'));
+    final cough = sick(['Cough']);
+    await storage.addSickness(sam, cough);
+    expect(await storage.loadNotes(sam, cough), isEmpty);
+    final recording = File(p.join(root.path, 'tmp.m4a'))
+      ..writeAsStringSync('sound');
+    final spoken = Note.spoken(const Duration(milliseconds: 4200));
+    await storage.addNote(sam, cough, spoken, recording: recording.path);
+    expect(recording.existsSync(), isFalse);
+
+    final note = (await storage.loadNotes(sam, cough)).single;
+    expect(note.length, const Duration(milliseconds: 4200));
+    final voice = storage.voiceFile(sam, cough, note);
+    expect(voice.readAsStringSync(), 'sound');
+    await storage.deleteNote(sam, cough, note);
+    expect(voice.existsSync(), isFalse);
+    expect(await storage.loadNotes(sam, cough), isEmpty);
+  });
+
+  test('notes that cannot be read are never written over', () async {
+    final storage = open();
+    final sam = await storage.save(person('Sam'));
+    final cough = sick(['Cough']);
+    await storage.addSickness(sam, cough);
+    await storage.addNote(sam, cough, Note.typed('One'));
+    final file = root
+        .listSync(recursive: true)
+        .whereType<File>()
+        .firstWhere((f) => p.basename(f.path) == 'notes.json');
+    file.writeAsStringSync('[{');
+    final recording = File(p.join(root.path, 'tmp.m4a'))..createSync();
+    await expectLater(
+      storage.addNote(
+        sam,
+        cough,
+        Note.spoken(Duration.zero),
+        recording: recording.path,
+      ),
+      throwsFormatException,
+    );
+    expect(file.readAsStringSync(), '[{');
+    expect(recording.existsSync(), isTrue);
   });
 
   test('sicknesses saved before they had folders are moved', () async {
