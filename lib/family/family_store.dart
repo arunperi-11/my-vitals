@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -30,6 +31,9 @@ class FamilyStore extends ChangeNotifier {
     final loaded = await _storage.load();
     _unreadable = loaded.unreadable;
     _show(loaded.members);
+    // Sets alerts for days beyond those set before, and follows the clock
+    // if the phone has moved time zone. The app needn't wait for it.
+    unawaited(_resyncMedicines());
   }
 
   Future<void> save(FamilyMember member) async {
@@ -40,6 +44,7 @@ class FamilyStore extends ChangeNotifier {
   Future<void> delete(FamilyMember member) async {
     // Their reminders would otherwise still go off.
     try {
+      await reminders.cancelTagged(medicineTagOf(member));
       final (:sicknesses, unreadable: _) = await _storage.loadSicknesses(
         member,
       );
@@ -53,6 +58,7 @@ class FamilyStore extends ChangeNotifier {
     }
     await _storage.delete(member);
     _show(_members.where((other) => other.id != member.id));
+    await _resyncMedicines();
   }
 
   Future<List<TrackerEntry<U>>> loadEntries<U extends Enum>(
@@ -88,6 +94,7 @@ class FamilyStore extends ChangeNotifier {
         FlutterErrorDetails(exception: error, stack: stack),
       );
     }
+    await _resyncMedicines();
   }
 
   Future<TemperatureReminder?> loadReminder(
@@ -120,18 +127,160 @@ class FamilyStore extends ChangeNotifier {
     Sickness sickness,
   ) => _storage.loadMedicines(member, sickness);
 
+  /// Saves [medicine] and sets the member's medicine reminders to match.
   Future<Medicine> saveMedicine(
     FamilyMember member,
     Sickness sickness,
     Medicine medicine, {
     String? newPhoto,
-  }) => _storage.saveMedicine(member, sickness, medicine, newPhoto: newPhoto);
+  }) async {
+    final saved = await _storage.saveMedicine(
+      member,
+      sickness,
+      medicine,
+      newPhoto: newPhoto,
+    );
+    await syncMedicineReminders();
+    return saved;
+  }
 
   Future<void> deleteMedicine(
     FamilyMember member,
     Sickness sickness,
     Medicine medicine,
-  ) => _storage.deleteMedicine(member, sickness, medicine);
+  ) async {
+    await _storage.deleteMedicine(member, sickness, medicine);
+    await _resyncMedicines();
+  }
+
+  /// Tags the medicine alerts of [member], so they can be set again together.
+  static String medicineTagOf(FamilyMember member) => 'medicines:${member.id}';
+
+  /// iOS keeps the 64 soonest alerts of an app. Leave room for temperatures;
+  /// later ones are set when the app is next opened.
+  static const medicineAlertLimit = 56;
+
+  Future<void> _medicineSync = Future.value();
+
+  /// Sets an alert for each day, time and food that someone has medicines
+  /// to take, up to the last day of each. One at a time, so two can't mix.
+  Future<void> syncMedicineReminders({DateTime? now}) =>
+      _medicineSync = _medicineSync
+          .catchError((Object _) {})
+          .then((_) => _syncMedicines(now ?? DateTime.now()));
+
+  Future<void> _syncMedicines(DateTime now) async {
+    final alerts =
+        <({String tag, int id, DateTime at, String title, String body})>[];
+    final today = DateTime(now.year, now.month, now.day);
+    final read = <FamilyMember>[];
+    for (final member in _members) {
+      final List<Medicine> medicines = [];
+      final List<Sickness> sicknesses;
+      try {
+        (:sicknesses, unreadable: _) = await _storage.loadSicknesses(member);
+      } catch (error, stack) {
+        // Their alerts set before are left as they are.
+        FlutterError.reportError(
+          FlutterErrorDetails(exception: error, stack: stack),
+        );
+        continue;
+      }
+      read.add(member);
+      for (final sickness in sicknesses) {
+        try {
+          medicines.addAll(await _storage.loadMedicines(member, sickness));
+        } catch (error, stack) {
+          FlutterError.reportError(
+            FlutterErrorDetails(exception: error, stack: stack),
+          );
+        }
+      }
+      final reminding = [
+        for (final medicine in medicines)
+          if (medicine.remind && !medicine.finishedBy(now)) medicine,
+      ];
+      if (reminding.isEmpty) continue;
+      // A medicine saved before days were asked is set a week at a time.
+      final last = reminding
+          .map(
+            (medicine) =>
+                medicine.lastDay ?? today.add(const Duration(days: 6)),
+          )
+          .reduce((a, b) => a.isAfter(b) ? a : b);
+      for (
+        var day = today;
+        !day.isAfter(last);
+        day = DateTime(day.year, day.month, day.day + 1)
+      ) {
+        for (final time in DoseTime.values) {
+          for (final food in Food.values) {
+            final due = [
+              for (final medicine in reminding)
+                if (medicine.food == food &&
+                    medicine.times.contains(time) &&
+                    medicine.takenOn(day))
+                  medicine,
+            ];
+            final clock = remindAt(time, food);
+            final at = DateTime(
+              day.year,
+              day.month,
+              day.day,
+              clock.hour,
+              clock.minute,
+            );
+            if (due.isEmpty || !at.isAfter(now)) continue;
+            final names = [
+              for (final medicine in due)
+                medicine.lastDay == day
+                    ? '${medicine.name} (last day)'
+                    : medicine.name,
+            ];
+            alerts.add((
+              tag: medicineTagOf(member),
+              id: reminderIdFor(
+                'medicines-${member.id}-${at.toIso8601String()}-${food.name}',
+              ),
+              at: at,
+              title: '${time.label} medicine${names.length > 1 ? 's' : ''}',
+              body:
+                  'Time for ${member.name} to take ${_listOf(names)}, '
+                  '${food.label.toLowerCase()}.',
+            ));
+          }
+        }
+      }
+    }
+    alerts.sort((a, b) => a.at.compareTo(b.at));
+    for (final member in read) {
+      await reminders.cancelTagged(medicineTagOf(member));
+    }
+    for (final alert in alerts.take(medicineAlertLimit)) {
+      await reminders.schedule(
+        id: alert.id,
+        at: alert.at,
+        title: alert.title,
+        body: alert.body,
+        tag: alert.tag,
+      );
+    }
+  }
+
+  /// Runs [syncMedicineReminders], reporting rather than throwing.
+  Future<void> _resyncMedicines() async {
+    try {
+      await syncMedicineReminders();
+    } catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: error, stack: stack),
+      );
+    }
+  }
+
+  static String _listOf(List<String> names) => names.length == 1
+      ? names.single
+      : '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
 
   File medicinePhoto(
     FamilyMember member,

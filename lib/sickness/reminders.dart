@@ -11,15 +11,20 @@ abstract class Reminders {
   /// Asks to show alerts. False when the person said no.
   Future<bool> allow();
 
-  /// Replaces any reminder with the same [id].
+  /// Replaces any reminder with the same [id]. A [tag] lets reminders be
+  /// turned off together.
   Future<void> schedule({
     required int id,
     required DateTime at,
     required String title,
     required String body,
+    String? tag,
   });
 
   Future<void> cancel(int id);
+
+  /// Turns off every reminder set with [tag].
+  Future<void> cancelTagged(String tag);
 }
 
 /// Swapped in tests.
@@ -81,10 +86,12 @@ class NotificationReminders implements Reminders {
     required DateTime at,
     required String title,
     required String body,
+    String? tag,
   }) async {
     await _start();
     await _plugin.zonedSchedule(
       id: id,
+      payload: tag,
       // An exact moment, so the phone's time zone doesn't matter.
       scheduledDate: tz.TZDateTime.from(at, tz.UTC),
       title: title,
@@ -107,6 +114,14 @@ class NotificationReminders implements Reminders {
   Future<void> cancel(int id) async {
     await _start();
     await _plugin.cancel(id: id);
+  }
+
+  @override
+  Future<void> cancelTagged(String tag) async {
+    await _start();
+    for (final pending in await _plugin.pendingNotificationRequests()) {
+      if (pending.payload == tag) await _plugin.cancel(id: pending.id);
+    }
   }
 }
 

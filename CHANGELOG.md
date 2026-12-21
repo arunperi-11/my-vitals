@@ -1,5 +1,15 @@
 # Changes
 
+## v1.5
+
+- Medicine reminders, with the soft chime: 7:30 AM before food and 10:00 AM
+  after food in the morning, 12:00 PM and 2:00 PM in the afternoon, and
+  7:00 PM and 9:00 PM at night. Medicines due together share one alert.
+  Each medicine can have its reminders turned off.
+- Each medicine is taken for the number of days the doctor advised. Its
+  alerts stop after the last day, which they call out, and it moves to
+  Finished in the schedule. The schedule shows which day of how many.
+
 ## v1.4
 
 - Temperature reminders: choose every 2, 4, 6, 8 or 12 hours, and a soft

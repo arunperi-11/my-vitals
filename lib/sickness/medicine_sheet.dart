@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../family/form_parts.dart';
 import '../theme/app_colors.dart';
 import 'medicine.dart';
+import 'reminders.dart';
 
 /// Asks for a medicine's name, photo, when it's taken and whether before or
 /// after food. Or for changes to it when [editing], which can also delete it.
@@ -49,8 +50,15 @@ class _MedicineSheet extends StatefulWidget {
 
 class _MedicineSheetState extends State<_MedicineSheet> {
   late final _name = TextEditingController(text: widget.editing?.name);
+  late final _days = TextEditingController(
+    text: widget.editing?.days?.toString(),
+  );
   late final Set<DoseTime> _times = {...?widget.editing?.times};
   late Food? _food = widget.editing?.food;
+  late bool _remind = widget.editing?.remind ?? true;
+
+  /// Notifications are turned off for the app.
+  bool _denied = false;
 
   /// The photo kept, or null once removed.
   late File? _kept = widget.photo;
@@ -64,10 +72,17 @@ class _MedicineSheetState extends State<_MedicineSheet> {
   @override
   void dispose() {
     _name.dispose();
+    _days.dispose();
     super.dispose();
   }
 
   String get _typed => _name.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  /// From 1 to 365, or null.
+  int? get _dayCount => switch (int.tryParse(_days.text.trim())) {
+    final days? when days >= 1 && days <= 365 => days,
+    _ => null,
+  };
 
   Future<void> _pickPhoto() async {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -133,22 +148,72 @@ class _MedicineSheetState extends State<_MedicineSheet> {
       _checked = true;
       _failure = null;
     });
-    if (name.isEmpty || _times.isEmpty || food == null) return;
+    final days = _dayCount;
+    if (name.isEmpty || _times.isEmpty || food == null || days == null) {
+      return;
+    }
+    if (_remind && widget.editing?.remind != true && !await _allowed()) {
+      return;
+    }
     final times = [
       for (final time in DoseTime.values)
         if (_times.contains(time)) time,
     ];
     final editing = widget.editing;
     final medicine = editing == null
-        ? Medicine.create(name: name, times: times, food: food)
+        ? Medicine.create(name: name, times: times, food: food, days: days)
         : editing.copyWith(
+            days: days,
             name: name,
             times: times,
             food: food,
             // A new photo is named when saved.
             photo: () => _kept == null ? null : editing.photo,
           );
-    await _run(() => widget.onSave(medicine, _picked));
+    final changed = medicine.copyWith(remind: _remind);
+    await _run(() => widget.onSave(changed, _picked));
+  }
+
+  Future<bool> _allowed() async {
+    setState(() => _busy = true);
+    var allowed = false;
+    try {
+      allowed = await reminders.allow();
+    } catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: error, stack: stack),
+      );
+    }
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _denied = !allowed;
+      });
+    }
+    return allowed && mounted;
+  }
+
+  /// Such as "At 7:30 AM and 7:00 PM, with a soft chime."
+  String get _when {
+    final food = _food;
+    if (food == null || _times.isEmpty) {
+      return 'A soft chime at each time to take it, until the last day.';
+    }
+    final clocks = [
+      for (final time in DoseTime.values)
+        if (_times.contains(time)) clockLabel(remindAt(time, food)),
+    ];
+    final listed = clocks.length == 1
+        ? clocks.single
+        : '${clocks.sublist(0, clocks.length - 1).join(', ')} '
+              'and ${clocks.last}';
+    final days = _dayCount;
+    final until = days == null
+        ? ''
+        : days == 1
+        ? ' for 1 day'
+        : ' for $days days';
+    return 'At $listed$until, with a soft chime.';
   }
 
   Future<void> _delete() async {
@@ -255,6 +320,9 @@ class _MedicineSheetState extends State<_MedicineSheet> {
     );
   }
 
+  String _dateOf(DateTime day) =>
+      MaterialLocalizations.of(context).formatShortMonthDay(day);
+
   ChoiceChip _chip({
     required String label,
     required bool selected,
@@ -272,94 +340,142 @@ class _MedicineSheetState extends State<_MedicineSheet> {
   );
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    padding: EdgeInsets.fromLTRB(
-      24,
-      0,
-      24,
-      24 + MediaQuery.viewInsetsOf(context).bottom,
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(
-          header: true,
-          child: Text(
-            widget.editing == null ? 'Add medicine' : 'Edit medicine',
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
-          ),
-        ),
-        const FieldLabel('Name'),
-        TextField(
-          key: const ValueKey('medicine-name'),
-          controller: _name,
-          maxLength: 80,
-          textCapitalization: TextCapitalization.words,
-          textInputAction: TextInputAction.done,
-          onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(
-            hintText: 'Paracetamol 500 mg',
-            counterText: '',
-          ),
-        ),
-        if (_checked && _typed.isEmpty)
-          const ErrorText('Enter the name of the medicine'),
-        const FieldLabel('Photo'),
-        _buildPhoto(),
-        const FieldLabel('When to take it'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final (time, icon) in const [
-              (DoseTime.morning, Icons.wb_twilight_rounded),
-              (DoseTime.afternoon, Icons.light_mode_outlined),
-              (DoseTime.night, Icons.bedtime_outlined),
-            ])
-              _chip(
-                label: time.label,
-                icon: icon,
-                selected: _times.contains(time),
-                onTap: () => setState(() {
-                  if (!_times.remove(time)) _times.add(time);
-                }),
-              ),
-          ],
-        ),
-        if (_checked && _times.isEmpty)
-          const ErrorText('Choose when to take it'),
-        const FieldLabel('Food'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final food in Food.values)
-              _chip(
-                label: food.label,
-                selected: _food == food,
-                onTap: () => setState(() => _food = food),
-              ),
-          ],
-        ),
-        if (_checked && _food == null)
-          const ErrorText('Choose before or after food'),
-        if (_failure case final failure?) ErrorText(failure),
-        const SizedBox(height: 24),
-        FilledButton(
-          onPressed: _busy ? null : _save,
-          style: FilledButton.styleFrom(minimumSize: const Size(48, 54)),
-          child: const Text('Save'),
-        ),
-        if (widget.onDelete != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: TextButton(
-              onPressed: _busy ? null : _delete,
-              style: TextButton.styleFrom(foregroundColor: AppColors.alert),
-              child: const Text('Delete medicine'),
+  Widget build(BuildContext context) => Padding(
+    // Above the keyboard, so the field being typed in can scroll into view.
+    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(
+              widget.editing == null ? 'Add medicine' : 'Edit medicine',
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
             ),
           ),
-      ],
+          const FieldLabel('Name'),
+          TextField(
+            key: const ValueKey('medicine-name'),
+            controller: _name,
+            maxLength: 80,
+            textCapitalization: TextCapitalization.words,
+            textInputAction: TextInputAction.done,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              hintText: 'Paracetamol 500 mg',
+              counterText: '',
+            ),
+          ),
+          if (_checked && _typed.isEmpty)
+            const ErrorText('Enter the name of the medicine'),
+          const FieldLabel('Photo'),
+          _buildPhoto(),
+          const FieldLabel('When to take it'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (time, icon) in const [
+                (DoseTime.morning, Icons.wb_twilight_rounded),
+                (DoseTime.afternoon, Icons.light_mode_outlined),
+                (DoseTime.night, Icons.bedtime_outlined),
+              ])
+                _chip(
+                  label: time.label,
+                  icon: icon,
+                  selected: _times.contains(time),
+                  onTap: () => setState(() {
+                    if (!_times.remove(time)) _times.add(time);
+                  }),
+                ),
+            ],
+          ),
+          if (_checked && _times.isEmpty)
+            const ErrorText('Choose when to take it'),
+          const FieldLabel('Food'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final food in Food.values)
+                _chip(
+                  label: food.label,
+                  selected: _food == food,
+                  onTap: () => setState(() => _food = food),
+                ),
+            ],
+          ),
+          if (_checked && _food == null)
+            const ErrorText('Choose before or after food'),
+          const FieldLabel('For how many days'),
+          TextField(
+            key: const ValueKey('medicine-days'),
+            controller: _days,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            maxLength: 3,
+            onChanged: (_) => setState(() {}),
+            // The number pad has no key to close it.
+            onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+            decoration: InputDecoration(
+              hintText: 'As the doctor advised',
+              counterText: '',
+              suffixText: 'days',
+              helperText: switch (widget.editing) {
+                final editing? =>
+                  'Counted from ${_dateOf(editing.startedOn)}, '
+                      'when it was added.',
+                null => 'Counted from today.',
+              },
+            ),
+          ),
+          if (_checked && _dayCount == null)
+            const ErrorText('Enter how many days to take it, from 1 to 365'),
+          const SizedBox(height: 16),
+          Material(
+            color: AppColors.white,
+            borderRadius: BorderRadius.circular(16),
+            clipBehavior: Clip.antiAlias,
+            child: SwitchListTile(
+              value: _remind,
+              onChanged: (on) => setState(() {
+                _remind = on;
+                _denied = false;
+              }),
+              activeTrackColor: AppColors.green,
+              secondary: const Icon(
+                Icons.notifications_active_outlined,
+                color: AppColors.green,
+              ),
+              title: const Text('Remind me'),
+              subtitle: Text(_when),
+            ),
+          ),
+          if (_denied)
+            const ErrorText(
+              'Notifications are off for My Vitals. Turn them on in Settings '
+              'to get reminders, or turn off Remind me.',
+            ),
+          if (_failure case final failure?) ErrorText(failure),
+          const SizedBox(height: 24),
+          FilledButton(
+            onPressed: _busy ? null : _save,
+            style: FilledButton.styleFrom(minimumSize: const Size(48, 54)),
+            child: const Text('Save'),
+          ),
+          if (widget.onDelete != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: TextButton(
+                onPressed: _busy ? null : _delete,
+                style: TextButton.styleFrom(foregroundColor: AppColors.alert),
+                child: const Text('Delete medicine'),
+              ),
+            ),
+        ],
+      ),
     ),
   );
 }

@@ -277,13 +277,20 @@ class FakeStorage implements FamilyStorage {
   }
 }
 
+typedef Alert = ({DateTime at, String title, String body, String? tag});
+
 class FakeReminders implements Reminders {
   bool allowed = true;
-  final scheduled = <int, ({DateTime at, String title, String body})>{};
+  final scheduled = <int, Alert>{};
   final cancelled = <int>[];
+  final cancelledTags = <String>[];
+  var asked = 0;
 
   @override
-  Future<bool> allow() async => allowed;
+  Future<bool> allow() async {
+    asked++;
+    return allowed;
+  }
 
   @override
   Future<void> schedule({
@@ -291,13 +298,26 @@ class FakeReminders implements Reminders {
     required DateTime at,
     required String title,
     required String body,
-  }) async => scheduled[id] = (at: at, title: title, body: body);
+    String? tag,
+  }) async => scheduled[id] = (at: at, title: title, body: body, tag: tag);
 
   @override
   Future<void> cancel(int id) async {
     scheduled.remove(id);
     cancelled.add(id);
   }
+
+  @override
+  Future<void> cancelTagged(String tag) async {
+    scheduled.removeWhere((_, alert) => alert.tag == tag);
+    cancelledTags.add(tag);
+  }
+
+  /// Medicine alerts, soonest first.
+  List<Alert> get medicines => [
+    for (final alert in scheduled.values)
+      if (alert.tag?.startsWith('medicines:') ?? false) alert,
+  ]..sort((a, b) => a.at.compareTo(b.at));
 }
 
 class FakePicker extends ImagePickerPlatform with MockPlatformInterfaceMixin {
@@ -1203,6 +1223,9 @@ void main() {
     tester,
   ) async {
     await pumpScreen(tester, FakeStorage([sam])..sicknessesUnreadable = true);
+    // Medicine alerts can't be set again for Sam, so are left as they were.
+    expect(tester.takeException(), isFormatException);
+    expect(alerts.cancelledTags, isEmpty);
     await tap(tester, find.text('Sam'));
     expect(tester.takeException(), isFormatException);
     expect(find.textContaining("sickness history couldn't"), findsOneWidget);
@@ -1525,8 +1548,10 @@ void main() {
       ];
     final store = FamilyStore(storage);
     await store.load();
-    await store.delete(store.members.single);
+    final stored = store.members.single;
+    await store.delete(stored);
     expect(alerts.cancelled, [reminderIdFor('a'), reminderIdFor('b')]);
+    expect(alerts.cancelledTags, contains(FamilyStore.medicineTagOf(stored)));
   });
 
   testWidgets('medicines are added to the schedule, changed and deleted', (
@@ -1550,7 +1575,12 @@ void main() {
     expect(find.text('Enter the name of the medicine'), findsOneWidget);
     expect(find.text('Choose when to take it'), findsOneWidget);
     expect(find.text('Choose before or after food'), findsOneWidget);
+    expect(
+      find.text('Enter how many days to take it, from 1 to 365'),
+      findsOneWidget,
+    );
     await type(tester, find.byKey(const ValueKey('medicine-name')), ' Syrup ');
+    await type(tester, find.byKey(const ValueKey('medicine-days')), '3');
     picker.next = ['/tmp/strip.jpg'];
     await tap(tester, find.text('Add photo'));
     await tap(tester, find.text('Choose from Photos'));
@@ -1563,9 +1593,41 @@ void main() {
     expect(tester.takeException(), isStateError);
     expect(find.text("Couldn't save. Please try again."), findsOneWidget);
     storage.failing = false;
+    expect(
+      find.text('At 10:00 AM and 9:00 PM for 3 days, with a soft chime.'),
+      findsOneWidget,
+    );
+    alerts.allowed = false;
+    await tap(tester, find.text('Save'));
+    expect(find.textContaining('Notifications are off'), findsOneWidget);
+    expect(storage.medicines['a'], isNull);
+    alerts.allowed = true;
     await tap(tester, find.text('Save'));
 
     final saved = storage.medicines['a']!.single;
+    expect(saved.remind, isTrue);
+    expect(saved.days, 3);
+    final now = DateTime.now();
+    final lastNight = DateTime(now.year, now.month, now.day + 2, 21);
+    expect(alerts.medicines, isNotEmpty);
+    for (final alert in alerts.medicines) {
+      expect([(10, 0), (21, 0)], contains((alert.at.hour, alert.at.minute)));
+      expect(alert.at.isAfter(now), isTrue);
+    }
+    // Every day until the last, and no further.
+    expect(alerts.medicines.last.at, lastNight);
+    expect(alerts.medicines.last.title, 'Night medicine');
+    expect(
+      alerts.medicines.last.body,
+      'Time for Sam to take Syrup (last day), after food.',
+    );
+    expect(
+      alerts.medicines.where((a) => a.at.hour == 10).last.at,
+      DateTime(now.year, now.month, now.day + 2, 10),
+    );
+    expect(find.textContaining('Day 1 of 3'), findsNWidgets(2));
+    expect(find.textContaining('10:00\u00a0AM'), findsOneWidget);
+    expect(find.textContaining('9:00\u00a0PM'), findsOneWidget);
     expect(saved.name, 'Syrup');
     expect(saved.times, [DoseTime.morning, DoseTime.night]);
     expect(saved.food, Food.after);
@@ -1593,7 +1655,29 @@ void main() {
     expect(changed.id, saved.id);
     expect(changed.photo, isNull);
     expect(changed.times, [DoseTime.afternoon, DoseTime.night]);
-    expect(find.text('Before food'), findsNWidgets(2));
+    expect(find.textContaining('Before food'), findsNWidgets(2));
+    for (final alert in alerts.medicines) {
+      expect([(12, 0), (19, 0)], contains((alert.at.hour, alert.at.minute)));
+    }
+    expect(
+      alerts.medicines.last.at,
+      DateTime(now.year, now.month, now.day + 2, 19),
+    );
+    expect(find.textContaining('12:00\u00a0PM'), findsOneWidget);
+    expect(find.textContaining('7:00\u00a0PM'), findsOneWidget);
+    // Turned off, it stays on the schedule without an alert.
+    await tap(tester, row);
+    expect(alerts.asked, 3);
+    await tap(tester, find.text('Remind me'));
+    await tap(tester, find.text('Save'));
+    expect(storage.medicines['a']!.single.remind, isFalse);
+    expect(alerts.medicines, isEmpty);
+    expect(find.textContaining('7:00\u00a0PM'), findsNothing);
+    await tap(tester, row);
+    await tap(tester, find.text('Remind me'));
+    await tap(tester, find.text('Save'));
+    expect(alerts.asked, 4);
+    expect(alerts.medicines, isNotEmpty);
     expect(find.text('Morning'), findsNothing);
 
     await tap(tester, row);
@@ -1603,7 +1687,207 @@ void main() {
     await tap(tester, find.text('Delete medicine'));
     await tap(tester, find.text('Delete'));
     expect(storage.medicines['a'], isEmpty);
+    expect(alerts.medicines, isEmpty);
     expect(find.textContaining('No medicines yet'), findsOneWidget);
+  });
+
+  test('medicine alerts are set for each day until the last', () async {
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+        sick('b', ['Rash'], DateTime(2026, 1, 5)),
+      ];
+    final store = FamilyStore(storage);
+    await store.load();
+    final stored = store.members.single;
+    final [a, b] = storage.sicknesses['1']!;
+    Medicine med(
+      String name,
+      DoseTime time,
+      Food food,
+      int? days, {
+      bool remind = true,
+    }) => Medicine(
+      id: name,
+      name: name,
+      times: [time],
+      food: food,
+      addedAt: DateTime(2026, 1, 5, 9),
+      remind: remind,
+      days: days,
+    );
+    await store.saveMedicine(
+      stored,
+      a,
+      med('Syrup', DoseTime.night, Food.before, 3),
+    );
+    await store.saveMedicine(
+      stored,
+      b,
+      med('Cream', DoseTime.night, Food.before, 1),
+    );
+    await store.saveMedicine(
+      stored,
+      b,
+      med('Quiet', DoseTime.night, Food.before, 9, remind: false),
+    );
+    await store.saveMedicine(
+      stored,
+      a,
+      med('Tablet', DoseTime.morning, Food.after, 2),
+    );
+
+    await store.syncMedicineReminders(now: DateTime(2026, 1, 5, 8));
+    expect(
+      [
+        for (final alert in alerts.medicines)
+          (alert.at, alert.title, alert.body),
+      ],
+      [
+        (
+          DateTime(2026, 1, 5, 10),
+          'Morning medicine',
+          'Time for Sam to take Tablet, after food.',
+        ),
+        (
+          DateTime(2026, 1, 5, 19),
+          'Night medicines',
+          'Time for Sam to take Syrup and Cream (last day), before food.',
+        ),
+        (
+          DateTime(2026, 1, 6, 10),
+          'Morning medicine',
+          'Time for Sam to take Tablet (last day), after food.',
+        ),
+        (
+          DateTime(2026, 1, 6, 19),
+          'Night medicine',
+          'Time for Sam to take Syrup, before food.',
+        ),
+        (
+          DateTime(2026, 1, 7, 19),
+          'Night medicine',
+          'Time for Sam to take Syrup (last day), before food.',
+        ),
+      ],
+    );
+
+    // Times already passed are skipped.
+    await store.syncMedicineReminders(now: DateTime(2026, 1, 6, 12));
+    expect(alerts.medicines.map((alert) => alert.at), [
+      DateTime(2026, 1, 6, 19),
+      DateTime(2026, 1, 7, 19),
+    ]);
+    // Once finished, nothing is left.
+    await store.syncMedicineReminders(now: DateTime(2026, 1, 8, 6));
+    expect(alerts.medicines, isEmpty);
+
+    // Deleting a sickness takes its medicines out of the alerts.
+    await store.deleteSickness(stored, b);
+    await store.syncMedicineReminders(now: DateTime(2026, 1, 5, 8));
+    expect(
+      alerts.medicines[1].body,
+      'Time for Sam to take Syrup, before food.',
+    );
+  });
+
+  test('medicine alerts keep within what the phone holds', () async {
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+      ];
+    final store = FamilyStore(storage);
+    await store.load();
+    final stored = store.members.single;
+    final sickness = storage.sicknesses['1']!.single;
+    await store.saveMedicine(
+      stored,
+      sickness,
+      Medicine(
+        id: 'long',
+        name: 'Long',
+        times: DoseTime.values,
+        food: Food.after,
+        addedAt: DateTime(2026, 1, 5, 9),
+        remind: true,
+        days: 60,
+      ),
+    );
+    await store.syncMedicineReminders(now: DateTime(2026, 1, 5, 8));
+    expect(alerts.medicines, hasLength(FamilyStore.medicineAlertLimit));
+    expect(alerts.medicines.first.at, DateTime(2026, 1, 5, 10));
+
+    // Saved before days were asked: a week at a time.
+    await store.saveMedicine(
+      stored,
+      sickness,
+      Medicine(
+        id: 'long',
+        name: 'Long',
+        times: [DoseTime.night],
+        food: Food.after,
+        addedAt: DateTime(2026, 1, 5, 9),
+        remind: true,
+      ),
+    );
+    await store.syncMedicineReminders(now: DateTime(2026, 3, 1, 8));
+    expect(alerts.medicines, hasLength(7));
+    expect(alerts.medicines.last.at, DateTime(2026, 3, 7, 21));
+  });
+
+  testWidgets('finished medicines are listed apart', (tester) async {
+    final now = DateTime.now();
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+      ]
+      ..medicines['a'] = [
+        Medicine(
+          id: 'done',
+          name: 'Done syrup',
+          times: [DoseTime.morning],
+          food: Food.after,
+          addedAt: DateTime(now.year, now.month, now.day - 10, 9),
+          remind: true,
+          days: 3,
+        ),
+        Medicine(
+          id: 'now',
+          name: 'Current tablet',
+          times: [DoseTime.morning],
+          food: Food.before,
+          addedAt: DateTime(now.year, now.month, now.day - 1, 9),
+          remind: true,
+          days: 5,
+        ),
+      ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Cough'));
+    expect(find.text('Finished'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('medicine-finished-done')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('medicine-morning-done')), findsNothing);
+    expect(find.textContaining('3 days, until'), findsOneWidget);
+    expect(find.textContaining('Day 2 of 5'), findsOneWidget);
+    // Set when the app opened.
+    expect(alerts.medicines, isNotEmpty);
+    expect(
+      alerts.medicines.every((a) => a.body.contains('Current tablet')),
+      isTrue,
+    );
+  });
+
+  test('medicine reminder times', () {
+    String at(DoseTime time, Food food) => clockLabel(remindAt(time, food));
+    expect(at(DoseTime.morning, Food.before), '7:30 AM');
+    expect(at(DoseTime.morning, Food.after), '10:00 AM');
+    expect(at(DoseTime.afternoon, Food.before), '12:00 PM');
+    expect(at(DoseTime.afternoon, Food.after), '2:00 PM');
+    expect(at(DoseTime.night, Food.before), '7:00 PM');
+    expect(at(DoseTime.night, Food.after), '9:00 PM');
   });
 
   testWidgets('photos are added, picked, shared and deleted', (tester) async {

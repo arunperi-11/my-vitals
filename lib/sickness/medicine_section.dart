@@ -119,16 +119,49 @@ class _MedicineSectionState extends State<MedicineSection> {
               ),
             ),
           )
-        else
+        else ...[
           for (final time in DoseTime.values)
-            if (medicines.where((m) => m.times.contains(time)).toList()
+            if (medicines
+                    .where((m) => m.times.contains(time) && !m.finishedBy(_now))
+                    .toList()
                 case final taken when taken.isNotEmpty)
               _buildTime(time, taken),
+          if (medicines.where((m) => m.finishedBy(_now)).toList()
+              case final finished when finished.isNotEmpty)
+            _buildFinished(finished),
+        ],
       ],
     );
   }
 
-  Widget _buildTime(DoseTime time, List<Medicine> taken) => Padding(
+  /// Read once a frame, so a schedule left open moves on at midnight when
+  /// next drawn.
+  DateTime get _now => DateTime.now();
+
+  String _dateOf(DateTime day) =>
+      MaterialLocalizations.of(context).formatShortMonthDay(day);
+
+  Widget _buildFinished(List<Medicine> finished) => _card(
+    icon: Icons.check_circle_outline_rounded,
+    title: 'Finished',
+    children: [for (final medicine in finished) _buildMedicine(null, medicine)],
+  );
+
+  Widget _buildTime(DoseTime time, List<Medicine> taken) => _card(
+    icon: switch (time) {
+      DoseTime.morning => Icons.wb_twilight_rounded,
+      DoseTime.afternoon => Icons.light_mode_outlined,
+      DoseTime.night => Icons.bedtime_outlined,
+    },
+    title: time.label,
+    children: [for (final medicine in taken) _buildMedicine(time, medicine)],
+  );
+
+  Widget _card({
+    required IconData icon,
+    required String title,
+    required List<Widget> children,
+  }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: Material(
       color: AppColors.white,
@@ -143,19 +176,11 @@ class _MedicineSectionState extends State<MedicineSection> {
               header: true,
               child: Row(
                 children: [
-                  Icon(
-                    switch (time) {
-                      DoseTime.morning => Icons.wb_twilight_rounded,
-                      DoseTime.afternoon => Icons.light_mode_outlined,
-                      DoseTime.night => Icons.bedtime_outlined,
-                    },
-                    size: 20,
-                    color: AppColors.green,
-                  ),
+                  Icon(icon, size: 20, color: AppColors.green),
                   const SizedBox(width: 8),
                   Flexible(
                     child: Text(
-                      time.label,
+                      title,
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
@@ -166,17 +191,29 @@ class _MedicineSectionState extends State<MedicineSection> {
               ),
             ),
           ),
-          for (final medicine in taken) _buildMedicine(time, medicine),
+          ...children,
           const SizedBox(height: 6),
         ],
       ),
     ),
   );
 
-  Widget _buildMedicine(DoseTime time, Medicine medicine) {
+  /// Such as "Day 2 of 5", or for a finished medicine "5 days, until Dec 25".
+  String? _course(Medicine medicine, {required bool finished}) {
+    final (days, last) = (medicine.days, medicine.lastDay);
+    if (days == null || last == null) return null;
+    if (finished) {
+      return '$days day${days == 1 ? '' : 's'}, until ${_dateOf(last)}';
+    }
+    return 'Day ${medicine.dayOf(_now)} of $days';
+  }
+
+  /// [time] is null for a finished medicine.
+  Widget _buildMedicine(DoseTime? time, Medicine medicine) {
     final photo = medicine.photo == null ? null : _photoOf(medicine);
+    final course = _course(medicine, finished: time == null);
     return InkWell(
-      key: ValueKey('medicine-${time.name}-${medicine.id}'),
+      key: ValueKey('medicine-${time?.name ?? 'finished'}-${medicine.id}'),
       onTap: () => _open(medicine),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
@@ -232,7 +269,31 @@ class _MedicineSectionState extends State<MedicineSection> {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  Text(medicine.food.label, style: _softStyle),
+                  Text.rich(
+                    TextSpan(
+                      text: [medicine.food.label, ?course].join(' · '),
+                      children: [
+                        if (medicine.remind && time != null) ...[
+                          const TextSpan(text: '\n'),
+                          const WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: Icon(
+                              Icons.notifications_active_outlined,
+                              size: 15,
+                              color: AppColors.green,
+                              semanticLabel: 'Reminder at',
+                            ),
+                          ),
+                          TextSpan(
+                            text:
+                                // Kept on one line.
+                                ' ${clockLabel(remindAt(time, medicine.food)).replaceAll(' ', '\u00a0')}',
+                          ),
+                        ],
+                      ],
+                    ),
+                    style: _softStyle,
+                  ),
                 ],
               ),
             ),

@@ -278,6 +278,43 @@ void main() {
     expect(reminderIdFor('x' * 200), inInclusiveRange(0, 0x7fffffff));
   });
 
+  test('a medicine keeps whether it reminds', () {
+    final syrup = Medicine.create(
+      name: 'Syrup',
+      times: [DoseTime.morning],
+      food: Food.after,
+    );
+    expect(syrup.remind, isTrue);
+    final quiet = syrup.copyWith(remind: false);
+    expect(Medicine.fromJson(quiet.toJson()).remind, isFalse);
+    expect(Medicine.fromJson(syrup.toJson()).remind, isTrue);
+    final course = syrup.copyWith(days: 3);
+    expect(Medicine.fromJson(course.toJson()).days, 3);
+    expect(syrup.days, isNull);
+    // Saved by v1.4, before reminders.
+    expect(Medicine.fromJson(syrup.toJson()..remove('remind')).remind, isFalse);
+  });
+
+  test('a medicine is taken for its days', () {
+    final syrup = Medicine(
+      id: 's',
+      name: 'Syrup',
+      times: [DoseTime.night],
+      food: Food.after,
+      addedAt: DateTime(2026, 3, 28, 22),
+      days: 3,
+    );
+    expect(syrup.startedOn, DateTime(2026, 3, 28));
+    expect(syrup.lastDay, DateTime(2026, 3, 30));
+    expect(syrup.takenOn(DateTime(2026, 3, 27, 23)), isFalse);
+    expect(syrup.takenOn(DateTime(2026, 3, 30, 23)), isTrue);
+    expect(syrup.takenOn(DateTime(2026, 3, 31)), isFalse);
+    expect(syrup.finishedBy(DateTime(2026, 3, 30, 23, 59)), isFalse);
+    expect(syrup.finishedBy(DateTime(2026, 3, 31)), isTrue);
+    expect(syrup.dayOf(DateTime(2026, 3, 30, 12)), 3);
+    expect(syrup.copyWith(days: 1).lastDay, DateTime(2026, 3, 28));
+  });
+
   test('medicines are kept with their photos', () async {
     final storage = open();
     final sam = await storage.save(person('Sam'));
