@@ -18,6 +18,7 @@ import 'package:my_vitals/family/member_form_screen.dart';
 import 'package:my_vitals/family/detailed_member_view.dart';
 import 'package:my_vitals/family/typed_list.dart';
 import 'package:my_vitals/sickness/known_symptoms.dart';
+import 'package:my_vitals/sickness/medicine.dart';
 import 'package:my_vitals/sickness/note.dart';
 import 'package:my_vitals/sickness/sickness.dart';
 import 'package:my_vitals/sickness/voice.dart';
@@ -28,6 +29,7 @@ import 'package:my_vitals/tracker/tracker.dart';
 import 'package:my_vitals/tracker/tracker_chart.dart';
 import 'package:my_vitals/sickness/photo_category.dart';
 import 'package:my_vitals/sickness/photo_viewer.dart';
+import 'package:my_vitals/sickness/reminders.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 
@@ -51,6 +53,11 @@ class FakeStorage implements FamilyStorage {
   final Map<String, List<String>> photos = {};
   final Map<String, List<Note>> notes = {};
   final recordings = <String>[];
+  final Map<String, TemperatureReminder> reminders = {};
+  final Map<String, List<Medicine>> medicines = {};
+
+  /// Medicine photo names moved in, and the paths they came from.
+  final Map<String, String> medicinePhotos = {};
 
   FamilyMember _put(FamilyMember member) {
     final n = ++_count;
@@ -167,6 +174,67 @@ class FakeStorage implements FamilyStorage {
       File('/none/${note.voice}');
 
   @override
+  Future<TemperatureReminder?> loadReminder(
+    FamilyMember member,
+    Sickness sickness,
+  ) async => reminders[sickness.id];
+
+  @override
+  Future<void> saveReminder(
+    FamilyMember member,
+    Sickness sickness,
+    TemperatureReminder? reminder,
+  ) async {
+    if (failing) throw StateError('disk full');
+    reminder == null
+        ? reminders.remove(sickness.id)
+        : reminders[sickness.id] = reminder;
+  }
+
+  @override
+  Future<List<Medicine>> loadMedicines(
+    FamilyMember member,
+    Sickness sickness,
+  ) async => [...?medicines[sickness.id]];
+
+  @override
+  Future<Medicine> saveMedicine(
+    FamilyMember member,
+    Sickness sickness,
+    Medicine medicine, {
+    String? newPhoto,
+  }) async {
+    if (failing) throw StateError('disk full');
+    var saved = medicine;
+    if (newPhoto != null) {
+      final name = '${medicine.id}-${medicinePhotos.length}.jpg';
+      medicinePhotos[name] = newPhoto;
+      saved = medicine.copyWith(photo: () => name);
+    }
+    final held = medicines.putIfAbsent(sickness.id, () => []);
+    final at = held.indexWhere((other) => other.id == saved.id);
+    at < 0 ? held.add(saved) : held[at] = saved;
+    return saved;
+  }
+
+  @override
+  Future<void> deleteMedicine(
+    FamilyMember member,
+    Sickness sickness,
+    Medicine medicine,
+  ) async {
+    if (failing) throw StateError('disk error');
+    medicines[sickness.id]!.removeWhere((other) => other.id == medicine.id);
+  }
+
+  @override
+  File medicinePhoto(
+    FamilyMember member,
+    Sickness sickness,
+    Medicine medicine,
+  ) => File('/none/Medicines/${medicine.photo}');
+
+  @override
   Future<void> deleteSickness(FamilyMember member, Sickness sickness) async {
     if (failing) throw StateError('disk error');
     sicknesses[member.id]!.removeWhere((other) => other.id == sickness.id);
@@ -206,6 +274,29 @@ class FakeStorage implements FamilyStorage {
     for (final held in this.photos.values) {
       held.removeWhere((path) => photos.any((photo) => photo.path == path));
     }
+  }
+}
+
+class FakeReminders implements Reminders {
+  bool allowed = true;
+  final scheduled = <int, ({DateTime at, String title, String body})>{};
+  final cancelled = <int>[];
+
+  @override
+  Future<bool> allow() async => allowed;
+
+  @override
+  Future<void> schedule({
+    required int id,
+    required DateTime at,
+    required String title,
+    required String body,
+  }) async => scheduled[id] = (at: at, title: title, body: body);
+
+  @override
+  Future<void> cancel(int id) async {
+    scheduled.remove(id);
+    cancelled.add(id);
   }
 }
 
@@ -308,6 +399,9 @@ class FakePlayer implements VoicePlayer {
 }
 
 void main() {
+  late FakeReminders alerts;
+  setUp(() => reminders = alerts = FakeReminders());
+
   const banner = 'Add your first family member';
 
   // With no members, the top button comes first and the banner's second.
@@ -1324,6 +1418,194 @@ void main() {
     expect(find.textContaining('date of birth'), findsNothing);
   });
 
+  testWidgets('a reminder is set for the next temperature', (tester) async {
+    final now = DateTime.now();
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Fever or chills'], DateTime(2026, 1, 5)),
+      ]
+      ..temperatures['a'] = [
+        TrackerEntry<TemperatureUnit>(
+          at: now.subtract(const Duration(hours: 2)),
+          value: 38.0,
+          unit: TemperatureUnit.celsius,
+        ),
+      ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Fever or chills'));
+    expect(find.text('No reminder'), findsOneWidget);
+    final id = reminderIdFor('a');
+
+    // Nothing is set without permission for alerts.
+    alerts.allowed = false;
+    await tap(tester, find.text('Remind me'));
+    await tap(tester, find.text('Every 6 hours'));
+    await tap(tester, find.text('Save'));
+    expect(find.textContaining('Notifications are off'), findsOneWidget);
+    expect(alerts.scheduled, isEmpty);
+    alerts.allowed = true;
+    await tap(tester, find.text('Save'));
+
+    // Due six hours after the latest temperature.
+    final first = alerts.scheduled[id]!;
+    expect(
+      first.at.difference(now.add(const Duration(hours: 4))).inMinutes.abs(),
+      lessThan(2),
+    );
+    expect(first.title, 'Temperature check');
+    expect(first.body, "It's time to take Sam's temperature.");
+    expect(storage.reminders['a']!.everyHours, 6);
+    expect(find.text('Every 6 hours'), findsOneWidget);
+    expect(find.textContaining('Next at'), findsOneWidget);
+
+    // A new temperature moves it on.
+    await tap(tester, find.byTooltip('Add temperature'));
+    await type(tester, inputOf('temperature'), '37.8');
+    await tap(tester, find.text('Save'));
+    final moved = alerts.scheduled[id]!.at;
+    expect(moved.difference(first.at).inMinutes, closeTo(120, 2));
+    expect(storage.reminders['a']!.next, moved);
+
+    await tap(tester, find.text('Change'));
+    await tap(tester, find.text('Turn off reminder'));
+    expect(alerts.scheduled, isEmpty);
+    expect(storage.reminders, isEmpty);
+    expect(find.text('No reminder'), findsOneWidget);
+
+    // Deleting the sickness takes its reminder away.
+    await tap(tester, find.text('Remind me'));
+    await tap(tester, find.text('Save'));
+    expect(alerts.scheduled, contains(id));
+    await tap(tester, find.text('Delete sickness'));
+    await tap(tester, find.text('Delete'));
+    expect(alerts.scheduled, isEmpty);
+  });
+
+  testWidgets('a reminder that is due says so', (tester) async {
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Fever'], DateTime(2026, 1, 5)),
+      ]
+      ..reminders['a'] = TemperatureReminder(
+        everyHours: 4,
+        next: DateTime.now().subtract(const Duration(minutes: 5)),
+      );
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Fever'));
+    expect(find.textContaining('Due since'), findsOneWidget);
+  });
+
+  testWidgets('a reminder says it is due as soon as it is', (tester) async {
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Fever'], DateTime(2026, 1, 5)),
+      ]
+      ..reminders['a'] = TemperatureReminder(
+        everyHours: 4,
+        next: DateTime.now().add(const Duration(milliseconds: 1500)),
+      );
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Fever'));
+    expect(find.textContaining('Next at'), findsOneWidget);
+    // The clock the card reads is the real one.
+    await tester.runAsync(() => Future.delayed(const Duration(seconds: 2)));
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.textContaining('Due since'), findsOneWidget);
+  });
+
+  test("a member's reminders go with them", () async {
+    reminders = alerts = FakeReminders();
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Fever'], DateTime(2026, 1, 5)),
+        sick('b', ['Cough'], DateTime(2026, 1, 6)),
+      ];
+    final store = FamilyStore(storage);
+    await store.load();
+    await store.delete(store.members.single);
+    expect(alerts.cancelled, [reminderIdFor('a'), reminderIdFor('b')]);
+  });
+
+  testWidgets('medicines are added to the schedule, changed and deleted', (
+    tester,
+  ) async {
+    final picker = FakePicker();
+    final realPicker = ImagePickerPlatform.instance;
+    ImagePickerPlatform.instance = picker;
+    addTearDown(() => ImagePickerPlatform.instance = realPicker);
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+      ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Cough'));
+    expect(find.textContaining('No medicines yet'), findsOneWidget);
+
+    await tap(tester, find.byTooltip('Add medicine'));
+    await tap(tester, find.text('Save'));
+    expect(find.text('Enter the name of the medicine'), findsOneWidget);
+    expect(find.text('Choose when to take it'), findsOneWidget);
+    expect(find.text('Choose before or after food'), findsOneWidget);
+    await type(tester, find.byKey(const ValueKey('medicine-name')), ' Syrup ');
+    picker.next = ['/tmp/strip.jpg'];
+    await tap(tester, find.text('Add photo'));
+    await tap(tester, find.text('Choose from Photos'));
+    expect(find.text('Change'), findsOneWidget);
+    await tap(tester, find.text('Night'));
+    await tap(tester, find.text('Morning'));
+    await tap(tester, find.text('After food'));
+    storage.failing = true;
+    await tap(tester, find.text('Save'));
+    expect(tester.takeException(), isStateError);
+    expect(find.text("Couldn't save. Please try again."), findsOneWidget);
+    storage.failing = false;
+    await tap(tester, find.text('Save'));
+
+    final saved = storage.medicines['a']!.single;
+    expect(saved.name, 'Syrup');
+    expect(saved.times, [DoseTime.morning, DoseTime.night]);
+    expect(saved.food, Food.after);
+    expect(storage.medicinePhotos[saved.photo], '/tmp/strip.jpg');
+    // Shown at each time of day it's taken.
+    expect(find.text('Syrup'), findsNWidgets(2));
+    expect(find.text('Morning'), findsOneWidget);
+    expect(find.text('Afternoon'), findsNothing);
+    expect(find.text('Night'), findsOneWidget);
+
+    final row = find.byKey(ValueKey('medicine-night-${saved.id}'));
+    await tap(tester, row);
+    expect(find.text('Edit medicine'), findsOneWidget);
+    expect(
+      textOf(tester, find.byKey(const ValueKey('medicine-name'))),
+      'Syrup',
+    );
+    await tap(tester, find.text('Remove'));
+    expect(find.text('Add photo'), findsOneWidget);
+    await tap(tester, find.text('Morning').last);
+    await tap(tester, find.text('Afternoon').last);
+    await tap(tester, find.text('Before food'));
+    await tap(tester, find.text('Save'));
+    final changed = storage.medicines['a']!.single;
+    expect(changed.id, saved.id);
+    expect(changed.photo, isNull);
+    expect(changed.times, [DoseTime.afternoon, DoseTime.night]);
+    expect(find.text('Before food'), findsNWidgets(2));
+    expect(find.text('Morning'), findsNothing);
+
+    await tap(tester, row);
+    await tap(tester, find.text('Delete medicine'));
+    await tap(tester, find.text('Cancel'));
+    expect(storage.medicines['a'], hasLength(1));
+    await tap(tester, find.text('Delete medicine'));
+    await tap(tester, find.text('Delete'));
+    expect(storage.medicines['a'], isEmpty);
+    expect(find.textContaining('No medicines yet'), findsOneWidget);
+  });
+
   testWidgets('photos are added, picked, shared and deleted', (tester) async {
     final picker = FakePicker();
     final share = FakeShare();
@@ -1544,6 +1826,17 @@ void main() {
         ..notes['a'] = [
           Note.typed('Pneumonoultramicroscopic' * 4),
           Note.spoken(const Duration(hours: 1)),
+        ]
+        ..reminders['a'] = TemperatureReminder(
+          everyHours: 12,
+          next: DateTime(2026, 12, 30, 23, 45),
+        )
+        ..medicines['a'] = [
+          Medicine.create(
+            name: 'Pneumonoultramicroscopic' * 3,
+            times: DoseTime.values,
+            food: Food.before,
+          ),
         ],
       size: const Size(320, 568),
       textScale: 2,
@@ -1559,6 +1852,10 @@ void main() {
     await tap(tester, find.byTooltip('Edit symptoms'));
     await tap(tester, option('Swollen glands'));
     await tap(tester, find.text('Save'));
+    await tap(tester, find.byTooltip('Add medicine'));
+    await tap(tester, find.text('Save'));
+    Navigator.of(tester.element(find.text('Add medicine').last)).pop();
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.byTooltip('Play voice message'));
     await tap(tester, find.byTooltip('Add note'));
     await tap(tester, find.text('Save'));

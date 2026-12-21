@@ -7,8 +7,10 @@ import 'package:my_vitals/data/old_database.dart';
 import 'package:my_vitals/family/family_member.dart';
 import 'package:my_vitals/family/family_store.dart';
 import 'package:my_vitals/sickness/known_symptoms.dart';
+import 'package:my_vitals/sickness/medicine.dart';
 import 'package:my_vitals/sickness/note.dart';
 import 'package:my_vitals/sickness/photo_category.dart';
+import 'package:my_vitals/sickness/reminders.dart';
 import 'package:my_vitals/sickness/sickness.dart';
 import 'package:my_vitals/tracker/tracker.dart';
 import 'package:path/path.dart' as p;
@@ -121,6 +123,15 @@ void main() {
     expect(file.readAsStringSync(), '[{');
   });
 
+  /// Storage opened again, as on the next start.
+  Future<MemberFolders> reopen() async {
+    final storage = open();
+    for (final member in (await storage.load()).members) {
+      await storage.loadSicknesses(member);
+    }
+    return storage;
+  }
+
   Sickness sick(List<String> symptoms) =>
       Sickness.create(symptoms: symptoms, startedOn: DateTime(2026, 2, 28));
 
@@ -232,6 +243,91 @@ void main() {
     ]);
     expect(Directory(p.join(photos, 'Evidence')).listSync(), isEmpty);
     expect(old.existsSync(), isFalse);
+  });
+
+  test('a reminder is kept, and removed when turned off', () async {
+    final storage = open();
+    final sam = await storage.save(person('Sam'));
+    final fever = sick(['Fever']);
+    await storage.addSickness(sam, fever);
+    expect(await storage.loadReminder(sam, fever), isNull);
+    final reminder = TemperatureReminder(
+      everyHours: 4,
+      next: DateTime(2026, 3, 1, 18, 30),
+    );
+    await storage.saveReminder(sam, fever, reminder);
+    final loaded = await (await reopen()).loadReminder(sam, fever);
+    expect(loaded!.toJson(), reminder.toJson());
+    await storage.saveReminder(sam, fever, null);
+    expect(await storage.loadReminder(sam, fever), isNull);
+  });
+
+  test('the next temperature is due after the latest one', () {
+    final now = DateTime(2026, 3, 1, 12);
+    DateTime next(DateTime? latest) =>
+        TemperatureReminder.after(4, latest: latest, now: now).next;
+    expect(next(null), DateTime(2026, 3, 1, 16));
+    expect(next(DateTime(2026, 3, 1, 11)), DateTime(2026, 3, 1, 15));
+    // Already overdue: from now, rather than at once.
+    expect(next(DateTime(2026, 3, 1, 6)), DateTime(2026, 3, 1, 16));
+  });
+
+  test('reminder numbers stay the same and differ', () {
+    expect(reminderIdFor('mj3k9a1'), reminderIdFor('mj3k9a1'));
+    expect(reminderIdFor('mj3k9a1'), isNot(reminderIdFor('mj3k9a2')));
+    expect(reminderIdFor('x' * 200), inInclusiveRange(0, 0x7fffffff));
+  });
+
+  test('medicines are kept with their photos', () async {
+    final storage = open();
+    final sam = await storage.save(person('Sam'));
+    final cough = sick(['Cough']);
+    await storage.addSickness(sam, cough);
+    expect(await storage.loadMedicines(sam, cough), isEmpty);
+
+    final shot = File(p.join(root.path, 'strip.JPG'))..writeAsStringSync('1');
+    final syrup = await storage.saveMedicine(
+      sam,
+      cough,
+      Medicine.create(
+        name: 'Syrup',
+        times: [DoseTime.morning, DoseTime.night],
+        food: Food.after,
+      ),
+      newPhoto: shot.path,
+    );
+    expect(shot.existsSync(), isFalse);
+    final first = storage.medicinePhoto(sam, cough, syrup);
+    expect(first.readAsStringSync(), '1');
+    expect(p.extension(first.path), '.jpg');
+    final tablet = await storage.saveMedicine(
+      sam,
+      cough,
+      Medicine.create(
+        name: 'Tablet',
+        times: [DoseTime.night],
+        food: Food.before,
+      ),
+    );
+
+    // A new photo replaces the old one.
+    final again = File(p.join(root.path, 'b.png'))..writeAsStringSync('2');
+    final changed = await storage.saveMedicine(
+      sam,
+      cough,
+      syrup.copyWith(food: Food.before),
+      newPhoto: again.path,
+    );
+    expect(first.existsSync(), isFalse);
+    final loaded = await (await reopen()).loadMedicines(sam, cough);
+    expect(loaded.map((m) => m.toJson()), [changed.toJson(), tablet.toJson()]);
+    expect(storage.medicinePhoto(sam, cough, changed).readAsStringSync(), '2');
+
+    // So does having none.
+    await storage.saveMedicine(sam, cough, changed.copyWith(photo: () => null));
+    expect(storage.medicinePhoto(sam, cough, changed).existsSync(), isFalse);
+    await storage.deleteMedicine(sam, cough, tablet);
+    expect((await storage.loadMedicines(sam, cough)).single.name, 'Syrup');
   });
 
   test('editing a sickness keeps everything kept for it', () async {

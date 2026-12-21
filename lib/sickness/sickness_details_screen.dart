@@ -15,11 +15,13 @@ import '../tracker/tracker.dart';
 import '../tracker/tracker_section.dart';
 import 'add_photos_sheet.dart';
 import 'known_symptoms.dart';
+import 'medicine_section.dart';
 import 'notes_section.dart';
 import 'photo_category.dart';
 import 'photo_gallery.dart';
 import 'sickness.dart';
 import 'sickness_sheet.dart';
+import 'temperature_reminder_card.dart';
 
 /// Screen 4, "Sickness details": one sickness, opened from the DMV. Closes with
 /// true when it was deleted.
@@ -54,6 +56,7 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
 
   /// Keeps temperatures in view if the fever is taken off the symptoms.
   bool _hasTemperatures = false;
+  TemperatureReading _latestTemperature = const TemperatureReading.unknown();
 
   /// Null until read.
   List<File>? _photos;
@@ -196,6 +199,7 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
       title: 'Delete sickness?',
       message:
           'This permanently deletes this sickness with its temperatures, '
+          'reminder, medicines, '
           "notes and photos. It can't be undone.",
       action: 'Delete',
     );
@@ -320,8 +324,25 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
             store: widget.store,
             member: widget.member,
             sickness: sickness,
+            onEntries: (entries) => setState(
+              () => _latestTemperature = TemperatureReading(
+                entries.isEmpty ? null : entries.last.at,
+              ),
+            ),
+          ),
+          TemperatureReminderCard(
+            store: widget.store,
+            member: widget.member,
+            sickness: sickness,
+            latest: _latestTemperature,
           ),
         ],
+        const SizedBox(height: 24),
+        MedicineSection(
+          store: widget.store,
+          member: widget.member,
+          sickness: sickness,
+        ),
         const SizedBox(height: 24),
         NotesSection(
           store: widget.store,

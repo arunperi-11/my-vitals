@@ -5,8 +5,10 @@ import 'dart:math';
 import 'package:path/path.dart' as p;
 
 import '../family/family_member.dart';
+import '../sickness/medicine.dart';
 import '../sickness/note.dart';
 import '../sickness/photo_category.dart';
+import '../sickness/reminders.dart';
 import '../sickness/sickness.dart';
 import '../tracker/tracker.dart';
 import 'family_storage.dart';
@@ -15,7 +17,8 @@ import 'family_storage.dart';
 /// their profile in `details.json` and a file for each [Tracker].
 ///
 /// Each sickness has a folder inside that, in `Sicknesses`, with its own
-/// `details.json`, temperatures, notes, `Voice` messages and `Photos`.
+/// `details.json`, temperatures, a reminder, notes, `Voice` messages,
+/// medicines with their photos in `Medicines`, and `Photos`.
 class MemberFolders implements FamilyStorage {
   MemberFolders(this._findRoot);
 
@@ -246,6 +249,102 @@ class MemberFolders implements FamilyStorage {
   @override
   File voiceFile(FamilyMember member, Sickness sickness, Note note) =>
       File(p.join(_placeOf(member, sickness).path, 'Voice', note.voice));
+
+  static const _reminderFile = 'reminder.json';
+
+  @override
+  Future<TemperatureReminder?> loadReminder(
+    FamilyMember member,
+    Sickness sickness,
+  ) async {
+    final file = File(p.join(_placeOf(member, sickness).path, _reminderFile));
+    if (!await file.exists()) return null;
+    final json = jsonDecode(await file.readAsString());
+    return TemperatureReminder.fromJson(json as Map<String, Object?>);
+  }
+
+  @override
+  Future<void> saveReminder(
+    FamilyMember member,
+    Sickness sickness,
+    TemperatureReminder? reminder,
+  ) async {
+    final folder = _placeOf(member, sickness);
+    if (reminder != null) {
+      await folder.create(recursive: true);
+      return _write(folder, _reminderFile, reminder.toJson());
+    }
+    final file = File(p.join(folder.path, _reminderFile));
+    if (await file.exists()) await file.delete();
+  }
+
+  static const _medicinesFile = 'medicines.json';
+
+  @override
+  Future<List<Medicine>> loadMedicines(
+    FamilyMember member,
+    Sickness sickness,
+  ) => _readList(_placeOf(member, sickness), _medicinesFile, Medicine.fromJson);
+
+  @override
+  Future<Medicine> saveMedicine(
+    FamilyMember member,
+    Sickness sickness,
+    Medicine medicine, {
+    String? newPhoto,
+  }) async {
+    final medicines = await loadMedicines(member, sickness);
+    final before = medicines.where((other) => other.id == medicine.id);
+    final oldPhoto = before.isEmpty ? null : before.first.photo;
+    var saved = medicine;
+    if (newPhoto != null) {
+      final type = p.extension(newPhoto).toLowerCase();
+      final name =
+          '${medicine.id}-${DateTime.now().microsecondsSinceEpoch}'
+          '${type.isEmpty ? '.jpg' : type}';
+      saved = medicine.copyWith(photo: () => name);
+      final target = medicinePhoto(member, sickness, saved);
+      await target.parent.create(recursive: true);
+      await _copyIn(File(newPhoto), target);
+    }
+    final place = _placeOf(member, sickness);
+    await place.create(recursive: true);
+    await _write(place, _medicinesFile, [
+      for (final other in medicines)
+        if (other.id == saved.id) saved.toJson() else other.toJson(),
+      if (before.isEmpty) saved.toJson(),
+    ]);
+    if (newPhoto != null) await _discard(File(newPhoto));
+    if (oldPhoto != null && oldPhoto != saved.photo) {
+      await _discard(File(p.join(place.path, 'Medicines', oldPhoto)));
+    }
+    return saved;
+  }
+
+  @override
+  Future<void> deleteMedicine(
+    FamilyMember member,
+    Sickness sickness,
+    Medicine medicine,
+  ) async {
+    final medicines = await loadMedicines(member, sickness);
+    await _write(_placeOf(member, sickness), _medicinesFile, [
+      for (final other in medicines)
+        if (other.id != medicine.id) other.toJson(),
+    ]);
+    if (medicine.photo != null) {
+      await _discard(medicinePhoto(member, sickness, medicine));
+    }
+  }
+
+  @override
+  File medicinePhoto(
+    FamilyMember member,
+    Sickness sickness,
+    Medicine medicine,
+  ) => File(
+    p.join(_placeOf(member, sickness).path, 'Medicines', medicine.photo),
+  );
 
   @override
   Future<void> deleteSickness(FamilyMember member, Sickness sickness) async {

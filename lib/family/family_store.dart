@@ -3,8 +3,10 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../data/family_storage.dart';
+import '../sickness/medicine.dart';
 import '../sickness/note.dart';
 import '../sickness/photo_category.dart';
+import '../sickness/reminders.dart';
 import '../sickness/sickness.dart';
 import '../tracker/tracker.dart';
 import 'family_member.dart';
@@ -36,6 +38,19 @@ class FamilyStore extends ChangeNotifier {
   }
 
   Future<void> delete(FamilyMember member) async {
+    // Their reminders would otherwise still go off.
+    try {
+      final (:sicknesses, unreadable: _) = await _storage.loadSicknesses(
+        member,
+      );
+      for (final sickness in sicknesses) {
+        await reminders.cancel(reminderIdFor(sickness.id));
+      }
+    } catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: error, stack: stack),
+      );
+    }
     await _storage.delete(member);
     _show(_members.where((other) => other.id != member.id));
   }
@@ -63,8 +78,66 @@ class FamilyStore extends ChangeNotifier {
   Future<void> updateSickness(FamilyMember member, Sickness sickness) =>
       _storage.updateSickness(member, sickness);
 
-  Future<void> deleteSickness(FamilyMember member, Sickness sickness) =>
-      _storage.deleteSickness(member, sickness);
+  Future<void> deleteSickness(FamilyMember member, Sickness sickness) async {
+    await _storage.deleteSickness(member, sickness);
+    try {
+      await reminders.cancel(reminderIdFor(sickness.id));
+    } catch (error, stack) {
+      // The sickness is gone either way.
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: error, stack: stack),
+      );
+    }
+  }
+
+  Future<TemperatureReminder?> loadReminder(
+    FamilyMember member,
+    Sickness sickness,
+  ) => _storage.loadReminder(member, sickness);
+
+  /// Saves [reminder] and sets the alert for it, or turns it off when null.
+  Future<void> setReminder(
+    FamilyMember member,
+    Sickness sickness,
+    TemperatureReminder? reminder,
+  ) async {
+    final id = reminderIdFor(sickness.id);
+    if (reminder == null) {
+      await reminders.cancel(id);
+    } else {
+      await reminders.schedule(
+        id: id,
+        at: reminder.next,
+        title: 'Temperature check',
+        body: "It's time to take ${member.name}'s temperature.",
+      );
+    }
+    await _storage.saveReminder(member, sickness, reminder);
+  }
+
+  Future<List<Medicine>> loadMedicines(
+    FamilyMember member,
+    Sickness sickness,
+  ) => _storage.loadMedicines(member, sickness);
+
+  Future<Medicine> saveMedicine(
+    FamilyMember member,
+    Sickness sickness,
+    Medicine medicine, {
+    String? newPhoto,
+  }) => _storage.saveMedicine(member, sickness, medicine, newPhoto: newPhoto);
+
+  Future<void> deleteMedicine(
+    FamilyMember member,
+    Sickness sickness,
+    Medicine medicine,
+  ) => _storage.deleteMedicine(member, sickness, medicine);
+
+  File medicinePhoto(
+    FamilyMember member,
+    Sickness sickness,
+    Medicine medicine,
+  ) => _storage.medicinePhoto(member, sickness, medicine);
 
   Future<List<Note>> loadNotes(FamilyMember member, Sickness sickness) =>
       _storage.loadNotes(member, sickness);

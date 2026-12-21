@@ -1,5 +1,13 @@
 # Changes
 
+## v1.4
+
+- Temperature reminders: choose every 2, 4, 6, 8 or 12 hours, and a soft
+  chime plays when the next temperature is due. Each new temperature moves
+  the reminder on. Deleting the sickness or member removes it.
+- Medicine Schedule for each sickness: medicines with a photo, taken in the
+  morning, afternoon or at night, before or after food.
+
 ## v1.3
 
 - Photos of a sickness have a category: Evidence, Prescription or Bills.

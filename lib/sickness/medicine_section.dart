@@ -1,0 +1,245 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../family/family_member.dart';
+import '../family/family_store.dart';
+import '../theme/app_colors.dart';
+import '../theme/section_heading.dart';
+import 'medicine.dart';
+import 'medicine_sheet.dart';
+import 'photo_viewer.dart';
+import 'sickness.dart';
+
+/// The medicines of a sickness, as a schedule: what to take in the morning,
+/// afternoon and at night.
+class MedicineSection extends StatefulWidget {
+  const MedicineSection({
+    super.key,
+    required this.store,
+    required this.member,
+    required this.sickness,
+  });
+
+  final FamilyStore store;
+  final FamilyMember member;
+  final Sickness sickness;
+
+  @override
+  State<MedicineSection> createState() => _MedicineSectionState();
+}
+
+class _MedicineSectionState extends State<MedicineSection> {
+  static const _softStyle = TextStyle(fontSize: 14, color: AppColors.inkSoft);
+
+  /// In the order added. Null until read.
+  List<Medicine>? _medicines;
+  bool _unreadable = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final medicines = await widget.store.loadMedicines(
+        widget.member,
+        widget.sickness,
+      );
+      if (mounted) setState(() => _medicines = medicines);
+    } catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(exception: error, stack: stack),
+      );
+      if (mounted) setState(() => _unreadable = true);
+    }
+  }
+
+  Future<void> _open([Medicine? medicine]) => showMedicineSheet(
+    context,
+    editing: medicine,
+    photo: medicine?.photo == null ? null : _photoOf(medicine!),
+    onSave: (changed, newPhoto) async {
+      await widget.store.saveMedicine(
+        widget.member,
+        widget.sickness,
+        changed,
+        newPhoto: newPhoto,
+      );
+      await _load();
+    },
+    onDelete: medicine == null
+        ? null
+        : () async {
+            await widget.store.deleteMedicine(
+              widget.member,
+              widget.sickness,
+              medicine,
+            );
+            await _load();
+          },
+  );
+
+  File _photoOf(Medicine medicine) =>
+      widget.store.medicinePhoto(widget.member, widget.sickness, medicine);
+
+  @override
+  Widget build(BuildContext context) {
+    final medicines = _medicines;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionHeading(
+          title: 'Medicine Schedule',
+          addTooltip: 'Add medicine',
+          // Adding to a list that couldn't be read would replace it.
+          onAdd: medicines == null ? null : _open,
+        ),
+        const SizedBox(height: 12),
+        if (_unreadable)
+          const Text(
+            "The medicines couldn't be read. They are still on this device.",
+            style: TextStyle(fontSize: 14, color: AppColors.alert),
+          )
+        else if (medicines == null)
+          const SizedBox.shrink()
+        else if (medicines.isEmpty)
+          Material(
+            color: AppColors.white,
+            borderRadius: BorderRadius.circular(24),
+            child: const Padding(
+              padding: EdgeInsets.fromLTRB(28, 20, 28, 20),
+              child: Text(
+                'No medicines yet. Press + to add one, with a photo and '
+                'when to take it.',
+                style: _softStyle,
+              ),
+            ),
+          )
+        else
+          for (final time in DoseTime.values)
+            if (medicines.where((m) => m.times.contains(time)).toList()
+                case final taken when taken.isNotEmpty)
+              _buildTime(time, taken),
+      ],
+    );
+  }
+
+  Widget _buildTime(DoseTime time, List<Medicine> taken) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Material(
+      color: AppColors.white,
+      borderRadius: BorderRadius.circular(24),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+            child: Semantics(
+              header: true,
+              child: Row(
+                children: [
+                  Icon(
+                    switch (time) {
+                      DoseTime.morning => Icons.wb_twilight_rounded,
+                      DoseTime.afternoon => Icons.light_mode_outlined,
+                      DoseTime.night => Icons.bedtime_outlined,
+                    },
+                    size: 20,
+                    color: AppColors.green,
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      time.label,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          for (final medicine in taken) _buildMedicine(time, medicine),
+          const SizedBox(height: 6),
+        ],
+      ),
+    ),
+  );
+
+  Widget _buildMedicine(DoseTime time, Medicine medicine) {
+    final photo = medicine.photo == null ? null : _photoOf(medicine);
+    return InkWell(
+      key: ValueKey('medicine-${time.name}-${medicine.id}'),
+      onTap: () => _open(medicine),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+        child: Row(
+          children: [
+            if (photo == null)
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  color: AppColors.mist,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.medication_outlined,
+                  color: AppColors.green,
+                ),
+              )
+            else
+              Semantics(
+                button: true,
+                label: 'View photo of ${medicine.name}',
+                child: GestureDetector(
+                  onTap: () => openPhotoViewer(context, [photo], 0),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.file(
+                      photo,
+                      width: 52,
+                      height: 52,
+                      fit: BoxFit.cover,
+                      cacheWidth: 160,
+                      excludeFromSemantics: true,
+                      errorBuilder: (_, _, _) => const SizedBox(
+                        width: 52,
+                        height: 52,
+                        child: Icon(Icons.broken_image_outlined),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    medicine.name,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(medicine.food.label, style: _softStyle),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right_rounded, color: AppColors.inkSoft),
+          ],
+        ),
+      ),
+    );
+  }
+}

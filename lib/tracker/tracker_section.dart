@@ -23,6 +23,7 @@ class TrackerSection<U extends Enum> extends StatefulWidget {
     required this.store,
     required this.member,
     this.sickness,
+    this.onEntries,
   });
 
   final Tracker<U> tracker;
@@ -31,6 +32,9 @@ class TrackerSection<U extends Enum> extends StatefulWidget {
 
   /// What the entries belong to. Null when they belong to the member.
   final Sickness? sickness;
+
+  /// Told every entry, oldest first, once read and after every change.
+  final ValueChanged<List<TrackerEntry<U>>>? onEntries;
 
   @override
   State<TrackerSection<U>> createState() => _TrackerSectionState<U>();
@@ -66,6 +70,7 @@ class _TrackerSectionState<U extends Enum> extends State<TrackerSection<U>> {
         sickness: widget.sickness,
       );
       if (mounted) setState(() => _entries = entries);
+      widget.onEntries?.call(entries);
     } catch (error, stack) {
       FlutterError.reportError(
         FlutterErrorDetails(exception: error, stack: stack),
@@ -82,6 +87,7 @@ class _TrackerSectionState<U extends Enum> extends State<TrackerSection<U>> {
       entries,
       sickness: widget.sickness,
     );
+    widget.onEntries?.call(entries);
     if (!mounted) return;
     setState(() {
       _entries = entries;
