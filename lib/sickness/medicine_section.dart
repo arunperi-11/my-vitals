@@ -10,6 +10,8 @@ import '../theme/section_heading.dart';
 import 'medicine.dart';
 import 'medicine_sheet.dart';
 import 'photo_viewer.dart';
+import 'prescription_picker.dart';
+import 'prescription_sheet.dart';
 import 'schedule_share.dart';
 import 'sickness.dart';
 
@@ -21,11 +23,15 @@ class MedicineSection extends StatefulWidget {
     required this.store,
     required this.member,
     required this.sickness,
+    this.onPhotoAdded,
   });
 
   final FamilyStore store;
   final FamilyMember member;
   final Sickness sickness;
+
+  /// Told when a prescription photo is added to the gallery from here.
+  final VoidCallback? onPhotoAdded;
 
   @override
   State<MedicineSection> createState() => _MedicineSectionState();
@@ -84,6 +90,61 @@ class _MedicineSectionState extends State<MedicineSection> {
           },
   );
 
+  /// From a prescription, read for checking, or typed in.
+  Future<void> _add() async {
+    final way = await showAddMedicineChoice(context);
+    if (!mounted) return;
+    switch (way) {
+      case AddMedicineWay.typed:
+        await _open();
+      case AddMedicineWay.prescription:
+        await _fromPrescription();
+      case null:
+        break;
+    }
+  }
+
+  Future<void> _fromPrescription() async {
+    final photo = await choosePrescription(
+      context,
+      store: widget.store,
+      member: widget.member,
+      sickness: widget.sickness,
+      onPhotoAdded: widget.onPhotoAdded,
+    );
+    if (photo == null || !mounted) return;
+    final added = await showPrescriptionSheet(
+      context,
+      photos: [photo.path],
+      onAdd: (medicines) async {
+        try {
+          for (final (medicine, newPhoto) in medicines) {
+            await widget.store.saveMedicine(
+              widget.member,
+              widget.sickness,
+              medicine,
+              newPhoto: newPhoto,
+            );
+          }
+        } finally {
+          await _load();
+        }
+      },
+    );
+    if (added == null || added == 0 || !mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            added == 1
+                ? 'Added 1 medicine to the schedule.'
+                : 'Added $added medicines to the schedule.',
+          ),
+        ),
+      );
+  }
+
   File _photoOf(Medicine medicine) =>
       widget.store.medicinePhoto(widget.member, widget.sickness, medicine);
 
@@ -97,7 +158,7 @@ class _MedicineSectionState extends State<MedicineSection> {
           title: 'Medicine Schedule',
           addTooltip: 'Add medicine',
           // Adding to a list that couldn't be read would replace it.
-          onAdd: medicines == null ? null : _open,
+          onAdd: medicines == null ? null : _add,
           extra: switch (medicines
               ?.where((m) => !m.finishedBy(_now))
               .toList()) {

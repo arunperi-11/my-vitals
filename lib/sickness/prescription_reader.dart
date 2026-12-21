@@ -1,10 +1,54 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 
 import 'medicine.dart';
 
-/// Reads the text in a photo, line by line, on the phone itself.
+/// A piece of text read from a photo, with its corners in pixels from the
+/// top left: top left, top right, bottom right, bottom left.
+class TextPiece {
+  const TextPiece(this.text, this.corners) : assert(corners.length == 8);
+
+  /// A whole line of text, for lines read some other way.
+  TextPiece.line(this.text, int index)
+    : corners = [
+        0,
+        index * 40.0,
+        1000,
+        index * 40.0,
+        1000,
+        index * 40.0 + 30,
+        0,
+        index * 40.0 + 30,
+      ];
+
+  factory TextPiece.fromJson(Map<Object?, Object?> json) =>
+      TextPiece(json['text']! as String, [
+        for (final value in json['corners']! as List<Object?>)
+          (value! as num).toDouble(),
+      ]);
+
+  final String text;
+  final List<double> corners;
+
+  /// How far its top edge slopes, in radians.
+  double get slope =>
+      math.atan2(corners[3] - corners[1], corners[2] - corners[0]);
+
+  double get _width => math.sqrt(
+    math.pow(corners[2] - corners[0], 2) + math.pow(corners[3] - corners[1], 2),
+  );
+
+  double get _height => math.sqrt(
+    math.pow(corners[6] - corners[0], 2) + math.pow(corners[7] - corners[1], 2),
+  );
+
+  Map<String, Object> toJson() => {'text': text, 'corners': corners};
+}
+
+/// Reads the text in a photo on the phone itself.
 abstract class TextReader {
-  Future<List<String>> read(String path);
+  Future<List<TextPiece>> read(String path);
 }
 
 /// Apple's on-device text recognition, which also reads handwriting.
@@ -13,8 +57,15 @@ class VisionTextReader implements TextReader {
   static const _channel = MethodChannel('my_vitals/text_reader');
 
   @override
-  Future<List<String>> read(String path) async =>
-      await _channel.invokeListMethod<String>('read', path) ?? const [];
+  Future<List<TextPiece>> read(String path) async => [
+    for (final piece
+        in await _channel.invokeListMethod<Map<Object?, Object?>>(
+              'read',
+              path,
+            ) ??
+            const <Map<Object?, Object?>>[])
+      TextPiece.fromJson(piece),
+  ];
 }
 
 /// Swapped in tests.
@@ -28,6 +79,7 @@ class MedicineDraft {
     this.times = const {},
     this.food,
     this.days,
+    this.asNeeded = false,
   });
 
   final String name;
@@ -35,18 +87,22 @@ class MedicineDraft {
   final Food? food;
   final int? days;
 
+  /// Taken only when needed, such as "SOS" or "if fever".
+  final bool asNeeded;
+
   /// Everything needed to add it was read.
   bool get complete =>
       name.isNotEmpty && times.isNotEmpty && food != null && days != null;
 
   @override
-  String toString() => 'MedicineDraft($name, $times, $food, $days)';
+  String toString() =>
+      'MedicineDraft($name, $times, $food, $days${asNeeded ? ', SOS' : ''})';
 }
 
 /// The kind of medicine, which starts each line of a prescription:
 /// "Tab. Dolo 650", "2) Syp Ascoril".
 final _form = RegExp(
-  r'^(?:(?:rx|℞)\s*[:.]?\s*)?(?:\d{1,2}\s*[.)\]:-]\s*)?'
+  r'^(?:(?:rx|℞)\s*[:.]?\s*)?(?:\d{1,2}\s*[.)\]:-]?\s*)?'
   r'(tabs?|tablets?|caps?|capsules?|syp|syr|syrup|susp|suspension|inj|'
   r'injection|drops?|gtts?|oint|ointment|cream|gel|lotion|inhaler|'
   r'sachet|powder|neb|nebuli[sz]ation|spray|soln|solution)\b\.?\s*',
@@ -75,6 +131,19 @@ final _thrice = RegExp(
   r'\b(tds|tid|t\.d\.s|qid|qds|thrice|three\s+times|four\s+times)\b',
   caseSensitive: false,
 );
+
+/// "6 hourly", "every 8 hours", "q12h".
+final _hourly = RegExp(
+  r'\b(?:every\s+|q\s*)?(\d{1,2})\s*-?\s*(?:hourly|hrly|hours?|hrs?|h)\b',
+  caseSensitive: false,
+);
+
+final _asNeeded = RegExp(
+  r'\b(sos|prn|as\s+needed|when\s+needed|if\s+needed|if\s+required|'
+  r'when\s+required|use\s+if|if\s+fever|only\s+if)\b',
+  caseSensitive: false,
+);
+
 final _morning = RegExp(r'\b(morning|breakfast|am)\b', caseSensitive: false);
 final _afternoon = RegExp(r'\b(afternoon|noon|lunch)\b', caseSensitive: false);
 final _night = RegExp(
@@ -107,12 +176,184 @@ final _times = RegExp(
 
 /// Where the instructions start, so the name ends there.
 final _instructions = RegExp(
-  '${_pattern.pattern}|'
+  '${_pattern.pattern}|${_hourly.pattern}|'
   r'\b(od|qd|bd|bid|tds|tid|qid|qds|hs|qhs|sos|once|twice|thrice|daily|'
   r'morning|afternoon|noon|night|bedtime|evening|after|before|empty|'
-  r'for)\b|(?<![A-Za-z])[x×*]\s*\d|\b\d{1,3}\s*(days?|weeks?|wks?|months?)\b|[(\[]',
+  r'for|hourly|sos|prn)\b|(?<![A-Za-z])[x×*]\s*\d|\b\d{1,3}\s*(days?|weeks?|wks?|months?)\b|[(\[]',
   caseSensitive: false,
 );
+
+/// The medicines on a prescription, from the pieces of text read from its
+/// photo. A table, with a heading such as "Medicines · Frequency ·
+/// Duration", is read row by row; anything else line by line.
+List<MedicineDraft> readPrescriptionPieces(List<TextPiece> pieces) {
+  final rows = rowsOf(pieces);
+  return _readTable(rows) ??
+      readPrescription([for (final row in rows) row.text]);
+}
+
+/// A row of text, left to right, once the photo is straightened.
+class TextRow {
+  TextRow(this.pieces);
+
+  /// Each with its left and right edges, straightened.
+  final List<({String text, double left, double right})> pieces;
+
+  String get text => pieces.map((piece) => piece.text).join('  ');
+}
+
+/// [pieces] in rows, top to bottom, as if the photo were held straight.
+List<TextRow> rowsOf(List<TextPiece> pieces) {
+  if (pieces.isEmpty) return [];
+  // The usual slope of the longer pieces is how the photo is tilted.
+  final long = [
+    for (final piece in pieces)
+      if (piece._width > piece._height * 2) piece.slope,
+  ]..sort();
+  final tilt = long.isEmpty ? 0.0 : long[long.length ~/ 2];
+  final (cos, sin) = (math.cos(tilt), math.sin(tilt));
+
+  final placed = [
+    for (final piece in pieces)
+      () {
+        final xs = <double>[], ys = <double>[];
+        for (var i = 0; i < 8; i += 2) {
+          final (x, y) = (piece.corners[i], piece.corners[i + 1]);
+          xs.add(x * cos + y * sin);
+          ys.add(-x * sin + y * cos);
+        }
+        final top = ys.reduce(math.min), bottom = ys.reduce(math.max);
+        return (
+          text: piece.text.trim(),
+          left: xs.reduce(math.min),
+          right: xs.reduce(math.max),
+          top: top,
+          bottom: bottom,
+          middle: (top + bottom) / 2,
+        );
+      }(),
+  ]..sort((a, b) => a.middle.compareTo(b.middle));
+
+  // A piece joins the row whose middle it's level with.
+  final rows =
+      <
+        List<
+          ({
+            String text,
+            double left,
+            double right,
+            double top,
+            double bottom,
+            double middle,
+          })
+        >
+      >[];
+  for (final piece in placed) {
+    if (piece.text.isEmpty) continue;
+    final height = piece.bottom - piece.top;
+    final row = rows.lastWhere((row) {
+      final middle =
+          row.map((p) => p.middle).reduce((a, b) => a + b) / row.length;
+      final rowHeight = row.map((p) => p.bottom - p.top).reduce(math.min);
+      return (piece.middle - middle).abs() < math.min(height, rowHeight) / 2;
+    }, orElse: () => []);
+    if (row.isEmpty) {
+      rows.add([piece]);
+    } else {
+      row.add(piece);
+    }
+  }
+  return [
+    for (final row in rows)
+      TextRow([
+        for (final piece in row..sort((a, b) => a.left.compareTo(b.left)))
+          (text: piece.text, left: piece.left, right: piece.right),
+      ]),
+  ];
+}
+
+final _medicineHeading = RegExp(
+  r'^(medicines?|medications?|drugs?|name\s+of\s+(the\s+)?medicines?|rx|℞)$',
+  caseSensitive: false,
+);
+final _otherHeading = RegExp(
+  r'\b(quantity|qty|dose|dosage|frequency|freq|timing|when|duration|days|'
+  r'instructions?|directions?|remarks?)\b',
+  caseSensitive: false,
+);
+
+/// What ends the table: the advice and notes under it.
+final _afterTable = RegExp(
+  r'^\W*(instructions?|advice|advise|investigations?|review|follow|'
+  r'next\s+visit|signature|notes?|diet|tests?)\b',
+  caseSensitive: false,
+);
+
+/// The medicines in a table, or null when there's no table.
+List<MedicineDraft>? _readTable(List<TextRow> rows) {
+  for (final (index, heading) in rows.indexed) {
+    final names = heading.pieces.where(
+      (piece) => _medicineHeading.hasMatch(piece.text.trim()),
+    );
+    final others = heading.pieces.where(
+      (piece) => _otherHeading.hasMatch(piece.text),
+    );
+    if (names.isEmpty || others.isEmpty) continue;
+    final name = names.first;
+    final next = others
+        .where((piece) => piece.left > name.right)
+        .map((piece) => piece.left)
+        .fold<double?>(null, (a, b) => a == null ? b : math.min(a, b));
+    if (next == null) continue;
+    // The name column ends halfway to the next heading.
+    final edge = (name.right + next) / 2;
+
+    final body = <TextRow>[];
+    for (final row in rows.skip(index + 1)) {
+      if (_afterTable.hasMatch(row.text)) break;
+      body.add(row);
+    }
+    // The piece naming a kind of medicine, if any: a generic name can sit
+    // beside it in the same row.
+    String nameText(TextRow row) {
+      final named = [
+        for (final piece in row.pieces)
+          if ((piece.left + piece.right) / 2 < edge &&
+              !RegExp(r'^\d{1,2}[.)]?$').hasMatch(piece.text))
+            piece.text,
+      ];
+      return named.firstWhere(_form.hasMatch, orElse: () => named.join(' '));
+    }
+
+    bool hasNumber(TextRow row) => row.pieces.any(
+      (piece) =>
+          piece.right < edge && RegExp(r'^\d{1,2}[.)]?$').hasMatch(piece.text),
+    );
+
+    // A row naming a kind of medicine starts the next one. Without any,
+    // each numbered row does.
+    final byKind = body.any((row) => _form.hasMatch(nameText(row)));
+    final records = <List<TextRow>>[];
+    for (final row in body) {
+      final starts = byKind
+          ? _form.hasMatch(nameText(row))
+          : hasNumber(row) && nameText(row).isNotEmpty;
+      if (starts) {
+        records.add([row]);
+      } else if (records.isNotEmpty) {
+        records.last.add(row);
+      }
+    }
+    return [
+      for (final record in records)
+        ?_draft(
+          nameText(record.first),
+          record.map((row) => row.text).join('  '),
+        ),
+    ];
+  }
+  return null;
+}
 
 /// The medicines in the text of a prescription, as read line by line.
 /// Instructions on the lines after a medicine's name count for it.
@@ -161,16 +402,33 @@ MedicineDraft? _draftOf(List<String> block) {
       .trim();
   // A kind alone on its line, with the name on the next.
   if (first.isEmpty && block.length > 1) first = block[1];
+  return _draft(first, text);
+}
+
+/// A medicine named at the start of [named], taken as [text] says.
+MedicineDraft? _draft(String named, String text) {
+  // A strength in brackets is part of the name: "Fenixa (30 mg)".
+  final first = named
+      .replaceFirst(_form, '')
+      .replaceAllMapped(
+        RegExp(r'\((\d+(?:\.\d+)?\s*(?:mg|mcg|g))\)', caseSensitive: false),
+        (match) => match.group(1)!,
+      )
+      .trim();
   final cut = _instructions.firstMatch(first);
   final name = (cut == null ? first : first.substring(0, cut.start))
       .replaceAll(RegExp(r'[\s\-–—:,.;]+$'), '')
+      .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
   if (!RegExp('[A-Za-z]{2}').hasMatch(name)) return null;
+  final asNeeded = _asNeeded.hasMatch(text);
   return MedicineDraft(
     name: name.length > 80 ? name.substring(0, 80).trim() : name,
     times: _timesIn(text),
     food: _foodIn(text),
-    days: _daysIn(text),
+    // Taken when needed, it has no set number of days.
+    days: asNeeded ? null : _daysIn(text),
+    asNeeded: asNeeded,
   );
 }
 
@@ -194,6 +452,13 @@ Set<DoseTime> _timesIn(String text) {
   }
   if (said.isNotEmpty) return said;
   if (_thrice.hasMatch(text)) return DoseTime.values.toSet();
+  if (_hourly.firstMatch(text) case final every?) {
+    return switch (int.parse(every.group(1)!)) {
+      <= 8 => DoseTime.values.toSet(),
+      <= 12 => {DoseTime.morning, DoseTime.night},
+      _ => {DoseTime.morning},
+    };
+  }
   if (_twice.hasMatch(text)) return {DoseTime.morning, DoseTime.night};
   if (_once.hasMatch(text)) return {DoseTime.morning};
   return {};

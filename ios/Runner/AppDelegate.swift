@@ -47,35 +47,34 @@ enum TextReader {
 
   struct Unreadable: Error {}
 
-  /// The lines of text, top to bottom. Pieces side by side, such as a name
-  /// and its dose in separate columns, are joined into one line.
-  static func read(_ path: String) throws -> [String] {
+  /// Each piece of text with its corners, in pixels of the upright photo
+  /// from the top left. The app puts them in rows, so a tilted photo or a
+  /// table still reads in order.
+  static func read(_ path: String) throws -> [[String: Any]] {
     guard let image = UIImage(contentsOfFile: path), let picture = image.cgImage else {
       throw Unreadable()
     }
+    let orientation = orientation(of: image)
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     request.usesLanguageCorrection = true
-    let handler = VNImageRequestHandler(
-      cgImage: picture, orientation: orientation(of: image), options: [:])
+    let handler = VNImageRequestHandler(cgImage: picture, orientation: orientation, options: [:])
     try handler.perform([request])
 
-    // Bounding boxes start at the bottom left, from 0 to 1.
-    let pieces = (request.results ?? []).compactMap { observation in
-      observation.topCandidates(1).first.map { (text: $0.string, box: observation.boundingBox) }
-    }
-    var lines: [[(text: String, box: CGRect)]] = []
-    for piece in pieces.sorted(by: { $0.box.midY > $1.box.midY }) {
-      if let index = lines.firstIndex(where: { line in
-        line.contains { abs($0.box.midY - piece.box.midY) < min($0.box.height, piece.box.height) / 2 }
-      }) {
-        lines[index].append(piece)
-      } else {
-        lines.append([piece])
-      }
-    }
-    return lines.map { line in
-      line.sorted { $0.box.minX < $1.box.minX }.map(\.text).joined(separator: "  ")
+    // Sideways pictures are read upright, so their sides swap.
+    let sideways: Set<CGImagePropertyOrientation> = [.left, .right, .leftMirrored, .rightMirrored]
+    let (width, height) = sideways.contains(orientation)
+      ? (Double(picture.height), Double(picture.width))
+      : (Double(picture.width), Double(picture.height))
+    // Vision's corners run from 0 to 1, from the bottom left.
+    func point(_ p: CGPoint) -> [Double] { [Double(p.x) * width, (1 - Double(p.y)) * height] }
+    return (request.results ?? []).compactMap { observation in
+      guard let text = observation.topCandidates(1).first?.string else { return nil }
+      return [
+        "text": text,
+        "corners": point(observation.topLeft) + point(observation.topRight)
+          + point(observation.bottomRight) + point(observation.bottomLeft),
+      ]
     }
   }
 

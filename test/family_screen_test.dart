@@ -355,10 +355,13 @@ class FakeTextReader implements TextReader {
   final readFrom = <String>[];
 
   @override
-  Future<List<String>> read(String path) async {
+  Future<List<TextPiece>> read(String path) async {
     readFrom.add(path);
     if (fails) throw PlatformException(code: 'read_failed');
-    return lines[path] ?? const [];
+    return [
+      for (final (index, line) in (lines[path] ?? const <String>[]).indexed)
+        TextPiece.line(line, index),
+    ];
   }
 }
 
@@ -1629,6 +1632,7 @@ void main() {
     expect(find.textContaining('No medicines yet'), findsOneWidget);
 
     await tap(tester, find.byTooltip('Add medicine'));
+    await tap(tester, find.text('Type it in'));
     await tap(tester, find.text('Save'));
     expect(find.text('Enter the name of the medicine'), findsOneWidget);
     expect(find.text('Choose when to take it'), findsOneWidget);
@@ -2117,6 +2121,71 @@ void main() {
     expect(find.byKey(ValueKey('medicine-night-${cetirizine.id}')), findsOne);
   });
 
+  testWidgets('add medicine reads a prescription chosen and previewed', (
+    tester,
+  ) async {
+    final picker = FakePicker();
+    final realPicker = ImagePickerPlatform.instance;
+    ImagePickerPlatform.instance = picker;
+    addTearDown(() => ImagePickerPlatform.instance = realPicker);
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+      ]
+      ..photos['a'] = ['/none/Evidence/rash.jpg', '/none/Prescription/old.jpg'];
+    reading.lines['/none/Prescription/old.jpg'] = [
+      'Tab Azithral 200 1-0-0 3 days after food',
+    ];
+    reading.lines['/none/Prescription/new.jpg'] = [
+      'Medicines  Frequency  Duration',
+      '1  Syrup Ascoril 5 ml  6 hourly  5 Days  After Food',
+      '2  Drop Babygesic  6 hourly  SOS  After Food',
+    ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Cough'));
+    await tap(tester, find.byTooltip('Add medicine'));
+    await tap(tester, find.text('From a prescription'));
+
+    // Only prescriptions are offered.
+    expect(find.text('Choose a prescription'), findsOneWidget);
+    expect(find.byKey(const ValueKey('prescription-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('prescription-1')), findsNothing);
+
+    // Each is previewed first, and another can be chosen.
+    await tap(tester, find.byKey(const ValueKey('prescription-0')));
+    expect(find.text('Preview'), findsOneWidget);
+    await tap(tester, find.text('Choose another'));
+    expect(find.text('Choose a prescription'), findsOneWidget);
+    expect(reading.readFrom, isEmpty);
+
+    // A new photo is kept as a prescription, then previewed.
+    picker.next = ['/tmp/new.jpg'];
+    await tap(tester, find.text('Choose from Photos'));
+    expect(storage.photos['a'], contains('/none/Prescription/new.jpg'));
+    expect(find.text('Preview'), findsOneWidget);
+    await tap(tester, find.text('Read this'));
+    expect(reading.readFrom, ['/none/Prescription/new.jpg']);
+    expect(find.text('Medicines on the prescription'), findsOneWidget);
+    expect(find.text('Ascoril 5 ml'), findsOneWidget);
+    expect(
+      find.text('Morning, Afternoon, Night · After food · 5 days'),
+      findsOneWidget,
+    );
+    // Only when needed: not ticked for set times.
+    expect(find.textContaining('Only when needed (SOS)'), findsOneWidget);
+    expect(find.text('Add 1 medicine'), findsOneWidget);
+    await tap(tester, find.text('Add 1 medicine'));
+    expect(find.text('Added 1 medicine to the schedule.'), findsOneWidget);
+    expect(
+      [for (final medicine in storage.medicines['a']!) medicine.name],
+      ['Ascoril 5 ml'],
+    );
+    // The schedule shows it, and the gallery has the new photo.
+    expect(find.text('Ascoril 5 ml'), findsWidgets);
+    expect(find.text('Gallery (3)'), findsOneWidget);
+  });
+
   testWidgets("a prescription that can't be read adds nothing", (tester) async {
     final picker = FakePicker();
     final realPicker = ImagePickerPlatform.instance;
@@ -2428,6 +2497,8 @@ void main() {
     await tap(tester, option('Swollen glands'));
     await tap(tester, find.text('Save'));
     await tap(tester, find.byTooltip('Add medicine'));
+    expect(find.text('From a prescription'), findsOneWidget);
+    await tap(tester, find.text('Type it in'));
     await tap(tester, find.text('Save'));
     Navigator.of(tester.element(find.text('Add medicine').last)).pop();
     await tester.pumpAndSettle();

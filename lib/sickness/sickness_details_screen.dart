@@ -381,6 +381,7 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
         const SizedBox(height: 24),
         MedicineSection(
           key: ValueKey(_medicinesRead),
+          onPhotoAdded: _loadPhotos,
           store: widget.store,
           member: widget.member,
           sickness: sickness,

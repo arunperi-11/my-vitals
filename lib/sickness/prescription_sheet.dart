@@ -29,7 +29,8 @@ Future<int?> showPrescriptionSheet(
 
 /// A medicine read from the prescription, and what the person made of it.
 class _Found {
-  _Found(this.draft) : chosen = draft.complete;
+  // One taken only when needed isn't chosen for set times unless asked.
+  _Found(this.draft) : chosen = draft.complete && !draft.asNeeded;
 
   MedicineDraft draft;
 
@@ -81,7 +82,7 @@ class _PrescriptionSheetState extends State<_PrescriptionSheet> {
     final drafts = <MedicineDraft>[];
     try {
       for (final photo in widget.photos) {
-        drafts.addAll(readPrescription(await textReader.read(photo)));
+        drafts.addAll(readPrescriptionPieces(await textReader.read(photo)));
       }
     } catch (error, stack) {
       FlutterError.reportError(
@@ -318,7 +319,16 @@ class _PrescriptionSheetState extends State<_PrescriptionSheet> {
                         ),
                       ),
                       const SizedBox(height: 2),
-                      if (medicine != null)
+                      if (found.draft.asNeeded && found.checked == null)
+                        const Text(
+                          'Only when needed (SOS), so it has no set days. '
+                          'Tap to add it with set times.',
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: AppColors.inkSoft,
+                          ),
+                        )
+                      else if (medicine != null)
                         Text(
                           _summary(medicine),
                           style: const TextStyle(

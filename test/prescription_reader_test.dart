@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:my_vitals/sickness/medicine.dart';
 import 'package:my_vitals/sickness/prescription_reader.dart';
@@ -110,6 +114,109 @@ void main() {
       'Plenty of fluids',
     ]);
     expect(drafts.map((draft) => draft.name), ['Crocin', 'Allegra']);
+  });
+
+  // The medicines table of a real prescription, photographed at a slant,
+  // as Apple's reader gave it. Nothing else of the page is kept.
+  List<TextPiece> table() => [
+    for (final piece in jsonDecode(
+      File('test/fixtures/table_prescription.json').readAsStringSync(),
+    ) as List<Object?>)
+      TextPiece.fromJson(piece! as Map<Object?, Object?>),
+  ];
+
+  void expectTable(List<MedicineDraft> drafts) {
+    expect(drafts, hasLength(4));
+    expectDraft(drafts[0], 'Fenixa 30 mg', {morning, night}, Food.after, 5);
+    expectDraft(
+      drafts[1],
+      'Soventus JR',
+      {morning, afternoon, night},
+      Food.after,
+      5,
+    );
+    expectDraft(
+      drafts[2],
+      'Nasivion Paed',
+      {morning, afternoon, night},
+      Food.before,
+      3,
+    );
+    // "SOS": only when needed, so no set days.
+    expectDraft(
+      drafts[3],
+      'Babygesic',
+      {morning, afternoon, night},
+      Food.after,
+      null,
+    );
+    expect(drafts[3].asNeeded, isTrue);
+    expect(drafts.take(3).every((draft) => !draft.asNeeded), isTrue);
+  }
+
+  test('a table is read row by row, by its columns', () {
+    expectTable(readPrescriptionPieces(table()));
+  });
+
+  test('a photo held at an angle reads the same', () {
+    for (final degrees in [-8, -4, 4, 8]) {
+      final angle = degrees * math.pi / 180;
+      final (cos, sin) = (math.cos(angle), math.sin(angle));
+      final turned = [
+        for (final piece in table())
+          TextPiece(piece.text, [
+            for (var i = 0; i < 8; i += 2) ...[
+              piece.corners[i] * cos - piece.corners[i + 1] * sin,
+              piece.corners[i] * sin + piece.corners[i + 1] * cos,
+            ],
+          ]),
+      ];
+      expectTable(readPrescriptionPieces(turned));
+    }
+  });
+
+  test('pieces side by side make one row', () {
+    final rows = rowsOf([
+      TextPiece('5 days', [600, 102, 700, 104, 700, 134, 600, 132]),
+      TextPiece('Tab Dolo 650', [0, 100, 300, 100, 300, 130, 0, 130]),
+      TextPiece('1-0-1', [400, 101, 500, 101, 500, 131, 400, 131]),
+      TextPiece('Next', [0, 160, 100, 160, 100, 190, 0, 190]),
+    ]);
+    expect(rows.map((row) => row.text), [
+      'Tab Dolo 650  1-0-1  5 days',
+      'Next',
+    ]);
+  });
+
+  test('every few hours, and only when needed', () {
+    Set<DoseTime> timesOf(String line) => readPrescription([line]).single.times;
+    expect(timesOf('Syp Azee 6 hourly 3 days'), {morning, afternoon, night});
+    expect(timesOf('Syp Azee every 8 hours 3 days'), {
+      morning,
+      afternoon,
+      night,
+    });
+    expect(timesOf('Tab Azee q12h 3 days'), {morning, night});
+    expect(timesOf('Tab Azee 24 hourly 3 days'), {morning});
+    expect(
+      readPrescription(['Syp Azee 5 ml 6 hourly 3 days']).single.name,
+      'Azee 5 ml',
+    );
+    final sos = readPrescription(['Tab Dolo 650 SOS if fever']).single;
+    expect(sos.asNeeded, isTrue);
+    expect(sos.days, isNull);
+    expect(sos.complete, isFalse);
+  });
+
+  test('rows numbered without a dot', () {
+    final drafts = readPrescription([
+      '1 Tab Azithral 200 1-0-0 3 days after food',
+      '2 Syp Grilinctus 5 ml TDS 5 days',
+    ]);
+    expect(drafts.map((draft) => draft.name), [
+      'Azithral 200',
+      'Grilinctus 5 ml',
+    ]);
   });
 
   test('nothing is made up from text that is not a prescription', () {

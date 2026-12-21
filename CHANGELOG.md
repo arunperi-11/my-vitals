@@ -1,5 +1,16 @@
 # Changes
 
+## v1.9
+
+- Add medicine offers "From a prescription": pick a prescription from the
+  gallery, or take or choose a new photo, and see it large to be sure it's
+  the right one before it's read.
+- Prescriptions printed as a table, with Medicines, Quantity, Frequency
+  and Duration columns, are read row by row, even from a photo taken at
+  an angle.
+- "6 hourly", "every 8 hours" and "q12h" are understood. Medicines to take
+  only when needed (SOS) are marked, and left out unless chosen.
+
 ## v1.8
 
 - A prescription photo fills in the medicine schedule. When a photo is
