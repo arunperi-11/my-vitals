@@ -6,11 +6,16 @@ import '../family/family_member.dart';
 import '../family/family_store.dart';
 import '../family/form_parts.dart';
 import '../theme/app_colors.dart';
+import '../theme/value_wheel.dart';
 import 'reminders.dart';
 import 'sickness.dart';
 
 /// Hours between temperatures that can be chosen.
-const reminderChoices = [2, 4, 6, 8, 12];
+/// How many hours apart temperatures can be taken.
+final reminderHours = List.generate(12, (index) => index + 1);
+
+/// Such as "1 hour" or "4 hours".
+String hoursLabel(int hours) => hours == 1 ? '1 hour' : '$hours hours';
 
 /// Shows and sets when the next temperature of a sickness is due. The
 /// reminder moves on each time a temperature is added.
@@ -205,7 +210,7 @@ class _TemperatureReminderCardState extends State<TemperatureReminderCard> {
                         Text(
                           reminder == null
                               ? 'No reminder'
-                              : 'Every ${reminder.everyHours} hours',
+                              : 'Every ${hoursLabel(reminder.everyHours)}',
                           style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
@@ -317,24 +322,18 @@ class _ReminderSheetState extends State<_ReminderSheet> {
           'temperature moves the reminder on.',
           style: TextStyle(fontSize: 14, height: 1.4, color: AppColors.inkSoft),
         ),
-        const FieldLabel('Take the temperature'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final hours in reminderChoices)
-              ChoiceChip(
-                label: Text('Every $hours hours'),
-                selected: _hours == hours,
-                showCheckmark: false,
-                selectedColor: AppColors.leaf,
-                backgroundColor: AppColors.white,
-                side: BorderSide(
-                  color: _hours == hours ? AppColors.green : AppColors.leaf,
-                ),
-                onSelected: (_) => setState(() => _hours = hours),
-              ),
-          ],
+        const SizedBox(height: 16),
+        Center(
+          child: SizedBox(
+            width: 220,
+            child: ValueWheel(
+              key: const ValueKey('reminder-hours'),
+              title: 'Take the temperature every',
+              labels: [for (final hours in reminderHours) hoursLabel(hours)],
+              initialIndex: reminderHours.indexOf(_hours).clamp(0, 11),
+              onChanged: (index) => _hours = reminderHours[index],
+            ),
+          ),
         ),
         if (_denied)
           const ErrorText(

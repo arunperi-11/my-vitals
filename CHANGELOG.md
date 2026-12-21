@@ -1,5 +1,12 @@
 # Changes
 
+## v1.6
+
+- Temperature reminders are set with a wheel, every 1 to 12 hours.
+- Swipe a photo down to close it. The close button stays.
+- Reminder alerts play the soft chime for 10 seconds, or until the alert
+  is opened or swiped away.
+
 ## v1.5
 
 - Medicine reminders, with the soft chime: 7:30 AM before food and 10:00 AM

@@ -1463,7 +1463,9 @@ void main() {
     // Nothing is set without permission for alerts.
     alerts.allowed = false;
     await tap(tester, find.text('Remind me'));
-    await tap(tester, find.text('Every 6 hours'));
+    // A wheel from 1 to 12 hours, at 4 to start.
+    expect(find.text('4 hours'), findsOneWidget);
+    await tap(tester, find.text('6 hours'));
     await tap(tester, find.text('Save'));
     expect(find.textContaining('Notifications are off'), findsOneWidget);
     expect(alerts.scheduled, isEmpty);
@@ -1503,6 +1505,30 @@ void main() {
     await tap(tester, find.text('Delete sickness'));
     await tap(tester, find.text('Delete'));
     expect(alerts.scheduled, isEmpty);
+  });
+
+  testWidgets('a reminder can be every hour or every 12', (tester) async {
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Fever'], DateTime(2026, 1, 5)),
+      ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Fever'));
+    await tap(tester, find.text('Remind me'));
+    final wheel = find.byKey(const ValueKey('reminder-hours'));
+    await tester.drag(wheel, const Offset(0, 600));
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Save'));
+    expect(storage.reminders['a']!.everyHours, 1);
+    expect(find.text('Every 1 hour'), findsOneWidget);
+
+    await tap(tester, find.text('Change'));
+    await tester.drag(wheel, const Offset(0, -800));
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Save'));
+    expect(storage.reminders['a']!.everyHours, 12);
+    expect(find.text('Every 12 hours'), findsOneWidget);
   });
 
   testWidgets('a reminder that is due says so', (tester) async {
@@ -1959,6 +1985,21 @@ void main() {
     Finder photo(int index) => find.byKey(ValueKey('photo-$index'));
     expect(find.bySemanticsLabel('Photo 1 of 3, Bills'), findsOneWidget);
     await tap(tester, photo(1));
+    expect(find.byType(PhotoViewer), findsOneWidget);
+    await tap(tester, find.byTooltip('Close'));
+    expect(find.byType(PhotoViewer), findsNothing);
+    // Swiped down far enough, it closes; a little, it springs back.
+    await tap(tester, photo(1));
+    await tester.drag(find.byType(PageView), const Offset(0, 60));
+    await tester.pumpAndSettle();
+    expect(find.byType(PhotoViewer), findsOneWidget);
+    await tester.drag(find.byType(PageView), const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(find.byType(PhotoViewer), findsNothing);
+    // Swiping up does nothing.
+    await tap(tester, photo(1));
+    await tester.drag(find.byType(PageView), const Offset(0, -300));
+    await tester.pumpAndSettle();
     expect(find.byType(PhotoViewer), findsOneWidget);
     await tap(tester, find.byTooltip('Close'));
 

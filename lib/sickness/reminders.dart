@@ -42,7 +42,10 @@ int reminderIdFor(String key) {
 
 /// Uses the phone's own notifications, with a soft chime.
 class NotificationReminders implements Reminders {
-  static const _sound = 'reminder.caf';
+  /// A soft chime for 10 seconds, or until the alert is opened or swiped
+  /// away, which iOS does itself. A new name for each change of sound, as
+  /// iOS keeps playing a file it has seen under the same name.
+  static const _sound = 'reminder_10s.caf';
 
   final _plugin = FlutterLocalNotificationsPlugin();
   Future<void>? _ready;
@@ -62,6 +65,7 @@ class NotificationReminders implements Reminders {
     // iOS plays alert sounds from Library/Sounds.
     final library = await getLibraryDirectory();
     final sound = File(p.join(library.path, 'Sounds', _sound));
+    // The chime of v1.4 and v1.5 stays, for alerts already set with it.
     if (!await sound.exists()) {
       final bytes = await rootBundle.load('assets/sounds/$_sound');
       await sound.parent.create(recursive: true);
