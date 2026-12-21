@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../data/family_storage.dart';
 import '../sickness/note.dart';
+import '../sickness/photo_category.dart';
 import '../sickness/sickness.dart';
 import '../tracker/tracker.dart';
 import 'family_member.dart';
@@ -88,7 +89,11 @@ class FamilyStore extends ChangeNotifier {
     FamilyMember member,
     Sickness sickness,
     List<String> paths,
-  ) => _storage.addPhotos(member, sickness, paths);
+    PhotoCategory category,
+  ) => _storage.addPhotos(member, sickness, paths, category);
+
+  Future<void> movePhotos(List<File> photos, PhotoCategory category) =>
+      _storage.movePhotos(photos, category);
 
   Future<void> deletePhotos(List<File> photos) => _storage.deletePhotos(photos);
 

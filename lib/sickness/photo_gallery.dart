@@ -6,14 +6,60 @@ import 'package:share_plus/share_plus.dart';
 import '../family/form_parts.dart';
 import '../theme/app_colors.dart';
 import '../theme/confirm_dialog.dart';
+import 'add_photos_sheet.dart';
+import 'photo_category.dart';
 import 'photo_viewer.dart';
 
-/// Every photo of a sickness. Several can be picked to share or delete.
+/// Which photos the gallery shows.
+enum PhotoFilter {
+  all,
+  evidence,
+  prescription,
+  bills,
+
+  /// Photos added before there were categories.
+  none;
+
+  PhotoCategory? get category => switch (this) {
+    evidence => PhotoCategory.evidence,
+    prescription => PhotoCategory.prescription,
+    bills => PhotoCategory.bills,
+    _ => null,
+  };
+
+  String get label => switch (this) {
+    all => 'All',
+    none => 'No category',
+    _ => category!.label,
+  };
+
+  bool matches(File photo) => switch (this) {
+    all => true,
+    _ => PhotoCategory.of(photo) == category,
+  };
+
+  /// Whether a photo of [category] would be shown.
+  bool matchesCategory(PhotoCategory category) =>
+      this == all || this.category == category;
+}
+
+/// Every photo of a sickness, which can be narrowed to one category. Several
+/// can be picked to share, move to another category or delete.
 class PhotoGallery extends StatefulWidget {
-  const PhotoGallery({super.key, required this.photos, required this.onDelete});
+  const PhotoGallery({
+    super.key,
+    required this.photos,
+    required this.filter,
+    required this.onFilter,
+    required this.onMove,
+    required this.onDelete,
+  });
 
   /// Newest first. Null until read.
   final List<File>? photos;
+  final PhotoFilter filter;
+  final ValueChanged<PhotoFilter> onFilter;
+  final Future<void> Function(List<File> photos, PhotoCategory category) onMove;
   final Future<void> Function(List<File> photos) onDelete;
 
   @override
@@ -26,7 +72,13 @@ class _PhotoGalleryState extends State<PhotoGallery> {
   String? _failure;
   bool _busy = false;
 
-  List<File> get _photos => widget.photos ?? const [];
+  List<File> get _all => widget.photos ?? const [];
+
+  /// Those the filter lets through.
+  List<File> get _photos => [
+    for (final photo in _all)
+      if (widget.filter.matches(photo)) photo,
+  ];
 
   /// In the order shown, without any that are gone.
   List<File> get _chosen => [
@@ -82,6 +134,16 @@ class _PhotoGalleryState extends State<PhotoGallery> {
     return result.status == ShareResultStatus.success;
   }, "Couldn't share. Please try again.");
 
+  Future<void> _move() async {
+    final chosen = _chosen;
+    final category = await showCategorySheet(context, chosen.length);
+    if (category == null || !mounted) return;
+    await _run(() async {
+      await widget.onMove(chosen, category);
+      return true;
+    }, "Couldn't move. Please try again.");
+  }
+
   Future<void> _delete() async {
     final chosen = _chosen;
     final count = chosen.length;
@@ -104,14 +166,14 @@ class _PhotoGalleryState extends State<PhotoGallery> {
   Widget build(BuildContext context) {
     if (widget.photos == null) return const SizedBox.shrink();
     final photos = _photos;
-    if (photos.isEmpty) {
+    if (_all.isEmpty) {
       return const Align(
         alignment: Alignment.topCenter,
         child: SingleChildScrollView(
           padding: EdgeInsets.all(32),
           child: Text(
-            'No photos yet. Press the camera button to add reports, '
-            'prescriptions or anything else to do with this sickness.',
+            'No photos yet. Press the camera button to add evidence, '
+            'prescriptions or bills for this sickness.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 15, color: AppColors.inkSoft),
           ),
@@ -124,10 +186,27 @@ class _PhotoGalleryState extends State<PhotoGallery> {
         Expanded(
           child: CustomScrollView(
             slivers: [
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(24, 8, 12, 8),
-                sliver: SliverToBoxAdapter(child: _buildTopRow(photos)),
-              ),
+              SliverToBoxAdapter(child: _buildFilters()),
+              if (photos.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(24, 0, 12, 8),
+                  sliver: SliverToBoxAdapter(child: _buildTopRow(photos)),
+                ),
+              if (photos.isEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+                  sliver: SliverToBoxAdapter(
+                    child: Text(
+                      widget.filter == PhotoFilter.none
+                          ? 'Every photo has a category.'
+                          : 'No ${widget.filter.label} photos yet.',
+                      style: const TextStyle(
+                        fontSize: 15,
+                        color: AppColors.inkSoft,
+                      ),
+                    ),
+                  ),
+                ),
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
                   24,
@@ -150,6 +229,45 @@ class _PhotoGalleryState extends State<PhotoGallery> {
         ),
         if (_selecting) _buildActions(),
       ],
+    );
+  }
+
+  Widget _buildFilters() {
+    final all = _all;
+    int count(PhotoFilter filter) => all.where(filter.matches).length;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final filter in PhotoFilter.values)
+            // Only shown while some photos have no category.
+            if (filter != PhotoFilter.none || count(filter) > 0)
+              ChoiceChip(
+                key: ValueKey('filter-${filter.name}'),
+                label: Text('${filter.label} (${count(filter)})'),
+                avatar: filter.category == null
+                    ? null
+                    : Icon(filter.category!.icon, size: 18),
+                selected: widget.filter == filter,
+                showCheckmark: false,
+                visualDensity: VisualDensity.compact,
+                selectedColor: AppColors.leaf,
+                backgroundColor: AppColors.white,
+                side: BorderSide(
+                  color: widget.filter == filter
+                      ? AppColors.green
+                      : AppColors.leaf,
+                ),
+                onSelected: (_) {
+                  // What was picked may no longer be in view.
+                  _stopSelecting();
+                  widget.onFilter(filter);
+                },
+              ),
+        ],
+      ),
     );
   }
 
@@ -186,7 +304,9 @@ class _PhotoGalleryState extends State<PhotoGallery> {
           )
         else
           TextButton(
-            onPressed: () => setState(() => _selecting = true),
+            onPressed: photos.isEmpty
+                ? null
+                : () => setState(() => _selecting = true),
             child: const Text('Select'),
           ),
       ],
@@ -196,12 +316,15 @@ class _PhotoGalleryState extends State<PhotoGallery> {
   Widget _buildTile(List<File> photos, int index) {
     final photo = photos[index];
     final selected = _selected.contains(photo.path);
+    final category = PhotoCategory.of(photo);
     return Semantics(
       container: true,
       button: true,
       image: true,
       selected: _selecting ? selected : null,
-      label: 'Photo ${index + 1} of ${photos.length}',
+      label:
+          'Photo ${index + 1} of ${photos.length}, '
+          '${category?.label ?? 'no category'}',
       child: Material(
         key: ValueKey('photo-$index'),
         color: AppColors.leaf,
@@ -221,6 +344,22 @@ class _PhotoGalleryState extends State<PhotoGallery> {
               ),
             ),
             if (selected) const ColoredBox(color: Color(0x66013237)),
+            // Shows what each photo is when they're all in view.
+            if (widget.filter == PhotoFilter.all && category != null)
+              Align(
+                alignment: Alignment.bottomLeft,
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: const BoxDecoration(
+                      color: Color(0xE6FFFFFF),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(category.icon, size: 16, color: AppColors.ink),
+                  ),
+                ),
+              ),
             if (_selecting)
               Align(
                 alignment: Alignment.topRight,
@@ -293,7 +432,12 @@ class _PhotoGalleryState extends State<PhotoGallery> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 8),
+                IconButton(
+                  onPressed: ready ? _move : null,
+                  tooltip: 'Move selected photos to another category',
+                  icon: const Icon(Icons.drive_file_move_outline),
+                ),
                 IconButton(
                   onPressed: ready ? _delete : null,
                   tooltip: 'Delete selected photos',

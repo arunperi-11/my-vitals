@@ -2,6 +2,7 @@ import 'dart:io';
 
 import '../family/family_member.dart';
 import '../sickness/note.dart';
+import '../sickness/photo_category.dart';
 import '../sickness/sickness.dart';
 import '../tracker/tracker.dart';
 
@@ -61,15 +62,20 @@ abstract interface class FamilyStorage {
   /// Where the recording of a voice message is.
   File voiceFile(FamilyMember member, Sickness sickness, Note note);
 
-  /// Every photo of [sickness], newest first.
+  /// Every photo of [sickness], newest first, of every category.
   Future<List<File>> loadPhotos(FamilyMember member, Sickness sickness);
 
-  /// Moves the photos at [paths] in with the others of [sickness].
+  /// Moves the photos at [paths] in with the others of [sickness], under
+  /// [category].
   Future<void> addPhotos(
     FamilyMember member,
     Sickness sickness,
     List<String> paths,
+    PhotoCategory category,
   );
+
+  /// Puts [photos] under [category].
+  Future<void> movePhotos(List<File> photos, PhotoCategory category);
 
   Future<void> deletePhotos(List<File> photos);
 }

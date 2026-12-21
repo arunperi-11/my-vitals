@@ -8,6 +8,7 @@ import 'package:my_vitals/family/family_member.dart';
 import 'package:my_vitals/family/family_store.dart';
 import 'package:my_vitals/sickness/known_symptoms.dart';
 import 'package:my_vitals/sickness/note.dart';
+import 'package:my_vitals/sickness/photo_category.dart';
 import 'package:my_vitals/sickness/sickness.dart';
 import 'package:my_vitals/tracker/tracker.dart';
 import 'package:path/path.dart' as p;
@@ -140,7 +141,9 @@ void main() {
       for (final name in ['one.JPG', 'two.png'])
         File(p.join(root.path, name))..writeAsStringSync(name),
     ];
-    await storage.addPhotos(sam, fever, [for (final s in shots) s.path]);
+    await storage.addPhotos(sam, fever, [
+      for (final s in shots) s.path,
+    ], PhotoCategory.bills);
     expect(shots.any((shot) => shot.existsSync()), isFalse);
 
     // All of it survives a new member name and a restart.
@@ -177,7 +180,12 @@ void main() {
     );
     final photos = await reopened.loadPhotos(member, fever);
     expect(photos.map((f) => f.readAsStringSync()), ['two.png', 'one.JPG']);
-    expect(photos.every((f) => p.isWithin(folder, f.path)), isTrue);
+    expect(
+      photos.every(
+        (f) => p.isWithin(p.join(folder, 'Photos', 'Bills'), f.path),
+      ),
+      isTrue,
+    );
     expect(await reopened.loadPhotos(member, cough), isEmpty);
 
     await reopened.deletePhotos([photos.first]);
@@ -187,13 +195,52 @@ void main() {
     expect((await reopened.loadSicknesses(member)).sicknesses, hasLength(1));
   });
 
+  test('photos are kept by category, and can be moved', () async {
+    final storage = open();
+    final sam = await storage.save(person('Sam'));
+    final cough = sick(['Cough']);
+    await storage.addSickness(sam, cough);
+    final photos = p.join(
+      root.path,
+      'Sam',
+      'Sicknesses',
+      '2026-02-28 Cough',
+      'Photos',
+    );
+    // One added before there were categories.
+    final old = File(p.join(photos, '2026-01-01T09-00-00-000.jpg'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('old');
+    final shot = File(p.join(root.path, 'a.jpg'))..writeAsStringSync('new');
+    await storage.addPhotos(sam, cough, [shot.path], PhotoCategory.evidence);
+
+    var loaded = await storage.loadPhotos(sam, cough);
+    expect(loaded.map((f) => f.readAsStringSync()), ['new', 'old']);
+    expect(loaded.map(PhotoCategory.of), [PhotoCategory.evidence, null]);
+
+    // A photo of the same name already there isn't written over.
+    File(p.join(photos, 'Bills', p.basename(old.path)))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('bill');
+    await storage.movePhotos(loaded, PhotoCategory.bills);
+    loaded = await storage.loadPhotos(sam, cough);
+    expect(loaded.map(PhotoCategory.of).toSet(), {PhotoCategory.bills});
+    expect(loaded.map((f) => f.readAsStringSync()).toList()..sort(), [
+      'bill',
+      'new',
+      'old',
+    ]);
+    expect(Directory(p.join(photos, 'Evidence')).listSync(), isEmpty);
+    expect(old.existsSync(), isFalse);
+  });
+
   test('editing a sickness keeps everything kept for it', () async {
     final storage = open();
     final sam = await storage.save(person('Sam'));
     final cough = sick(['Cough']);
     await storage.addSickness(sam, cough);
     final photo = File(p.join(root.path, 'a.jpg'))..writeAsStringSync('photo');
-    await storage.addPhotos(sam, cough, [photo.path]);
+    await storage.addPhotos(sam, cough, [photo.path], PhotoCategory.evidence);
     final typed = Note.typed('Rest, and "fluids"\nTwice');
     await storage.addNote(sam, cough, typed);
 

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:my_vitals/app_version.dart';
 import 'package:my_vitals/data/family_storage.dart';
 import 'package:my_vitals/family/conditions_field.dart';
@@ -25,6 +26,7 @@ import 'package:my_vitals/theme/app_background.dart';
 import 'package:my_vitals/theme/app_theme.dart';
 import 'package:my_vitals/tracker/tracker.dart';
 import 'package:my_vitals/tracker/tracker_chart.dart';
+import 'package:my_vitals/sickness/photo_category.dart';
 import 'package:my_vitals/sickness/photo_viewer.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
@@ -179,9 +181,24 @@ class FakeStorage implements FamilyStorage {
     FamilyMember member,
     Sickness sickness,
     List<String> paths,
+    PhotoCategory category,
   ) async {
     if (failing) throw StateError('disk full');
-    photos.putIfAbsent(sickness.id, () => []).insertAll(0, paths);
+    photos.putIfAbsent(sickness.id, () => []).insertAll(0, [
+      for (final path in paths) '/none/${category.folder}/${p.basename(path)}',
+    ]);
+  }
+
+  @override
+  Future<void> movePhotos(List<File> photos, PhotoCategory category) async {
+    if (failing) throw StateError('disk error');
+    for (final held in this.photos.values) {
+      for (final (index, path) in held.indexed) {
+        if (photos.any((photo) => photo.path == path)) {
+          held[index] = '/none/${category.folder}/${p.basename(path)}';
+        }
+      }
+    }
   }
 
   @override
@@ -1327,28 +1344,76 @@ void main() {
     await tap(tester, find.text('Cough'));
     await tap(tester, find.text('Gallery'));
     expect(find.textContaining('No photos yet'), findsOneWidget);
+    Finder category(PhotoCategory category) =>
+        find.byKey(ValueKey('category-${category.folder}'));
+    Finder filter(String label) => find.textContaining(RegExp('^$label \\('));
+
+    // A category has to be chosen first.
+    await tap(tester, find.byTooltip('Add photos'));
+    expect(find.text('Evidence'), findsOneWidget);
+    await tap(tester, find.text('Take a photo'));
+    expect(find.text('Choose a category first'), findsOneWidget);
+    await tap(tester, find.text('Choose from Photos'));
+    expect(picker.sources, isEmpty);
 
     // Closing the camera without a photo changes nothing.
-    await tap(tester, find.byTooltip('Add photos'));
+    await tap(tester, category(PhotoCategory.evidence));
+    expect(find.text('Choose a category first'), findsNothing);
     await tap(tester, find.text('Take a photo'));
     expect(picker.sources, [ImageSource.camera]);
     expect(storage.photos, isEmpty);
 
     await tap(tester, find.text('Details'));
-    picker.next = ['/none/1.jpg'];
+    picker.next = ['/tmp/1.jpg'];
     await tap(tester, find.byTooltip('Add photos'));
+    await tap(tester, category(PhotoCategory.prescription));
     await tap(tester, find.text('Take a photo'));
     expect(find.text('1 photo'), findsOneWidget);
-    picker.next = ['/none/3.jpg', '/none/2.jpg'];
+    picker.next = ['/tmp/3.jpg', '/tmp/2.jpg'];
     await tap(tester, find.byTooltip('Add photos'));
+    await tap(tester, category(PhotoCategory.bills));
     await tap(tester, find.text('Choose from Photos'));
+    expect(storage.photos['a'], [
+      '/none/Bills/3.jpg',
+      '/none/Bills/2.jpg',
+      '/none/Prescription/1.jpg',
+    ]);
     expect(find.text('3 photos'), findsOneWidget);
     expect(find.text('Gallery (3)'), findsOneWidget);
+    for (final label in [
+      'All (3)',
+      'Evidence (0)',
+      'Prescription (1)',
+      'Bills (2)',
+    ]) {
+      expect(find.text(label), findsOneWidget);
+    }
+    expect(filter('No category'), findsNothing);
 
     Finder photo(int index) => find.byKey(ValueKey('photo-$index'));
+    expect(find.bySemanticsLabel('Photo 1 of 3, Bills'), findsOneWidget);
     await tap(tester, photo(1));
     expect(find.byType(PhotoViewer), findsOneWidget);
     await tap(tester, find.byTooltip('Close'));
+
+    // Filtering.
+    await tap(tester, filter('Bills'));
+    expect(find.text('2 photos'), findsOneWidget);
+    await tap(tester, filter('Evidence'));
+    expect(find.text('No Evidence photos yet.'), findsOneWidget);
+    expect(find.text('Select'), findsNothing);
+    expect(photo(0), findsNothing);
+    // Photos added to another category are kept in view.
+    picker.next = ['/tmp/4.jpg'];
+    await tap(tester, find.byTooltip('Add photos'));
+    await tap(tester, category(PhotoCategory.bills));
+    await tap(tester, find.text('Take a photo'));
+    expect(find.text('4 photos'), findsOneWidget);
+    await tap(tester, find.text('Select'));
+    await tap(tester, photo(0));
+    await tap(tester, find.byTooltip('Delete selected photos'));
+    await tap(tester, find.text('Delete'));
+    expect(find.text('3 photos'), findsOneWidget);
 
     await tap(tester, find.text('Select'));
     await tap(tester, find.text('Share'));
@@ -1359,15 +1424,30 @@ void main() {
     // Backing out of sharing keeps what was picked.
     share.status = ShareResultStatus.dismissed;
     await tap(tester, find.text('Share'));
-    expect(share.shared, ['/none/3.jpg', '/none/1.jpg']);
+    expect(share.shared, ['/none/Bills/3.jpg', '/none/Prescription/1.jpg']);
     expect(find.text('2 selected'), findsOneWidget);
     share.status = ShareResultStatus.success;
     await tap(tester, find.text('Share'));
     expect(find.text('3 photos'), findsOneWidget);
 
+    // Moving to another category.
+    await tap(tester, filter('Bills'));
     await tester.longPress(photo(1));
     await tester.pumpAndSettle();
     expect(find.text('1 selected'), findsOneWidget);
+    await tap(
+      tester,
+      find.byTooltip('Move selected photos to another category'),
+    );
+    expect(find.text('Move photo to'), findsOneWidget);
+    await tap(tester, category(PhotoCategory.evidence));
+    expect(storage.photos['a']![1], '/none/Evidence/2.jpg');
+    expect(find.text('1 photo'), findsOneWidget);
+    expect(find.text('Evidence (1)'), findsOneWidget);
+    await tap(tester, filter('All'));
+
+    await tester.longPress(photo(1));
+    await tester.pumpAndSettle();
     await tap(tester, find.byTooltip('Delete selected photos'));
     await tap(tester, find.text('Cancel').last);
     expect(storage.photos['a'], hasLength(3));
@@ -1377,8 +1457,55 @@ void main() {
     await tap(tester, photo(1));
     await tap(tester, find.byTooltip('Delete selected photos'));
     await tap(tester, find.text('Delete'));
-    expect(storage.photos['a'], ['/none/3.jpg', '/none/1.jpg']);
+    expect(storage.photos['a'], [
+      '/none/Bills/3.jpg',
+      '/none/Prescription/1.jpg',
+    ]);
     expect(find.text('2 photos'), findsOneWidget);
+  });
+
+  testWidgets('photos added before categories can be given one', (
+    tester,
+  ) async {
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+      ]
+      ..photos['a'] = ['/none/2.jpg', '/none/Bills/1.jpg'];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Cough'));
+    await tap(tester, find.text('Gallery (2)'));
+    await tap(tester, find.text('No category (1)'));
+    expect(find.text('1 photo'), findsOneWidget);
+    await tap(tester, find.text('Select'));
+    await tap(tester, find.byKey(const ValueKey('photo-0')));
+    storage.failing = true;
+    await tap(
+      tester,
+      find.byTooltip('Move selected photos to another category'),
+    );
+    await tap(tester, find.byKey(const ValueKey('category-Bills')));
+    expect(tester.takeException(), isStateError);
+    expect(find.text("Couldn't move. Please try again."), findsOneWidget);
+    storage.failing = false;
+    await tap(
+      tester,
+      find.byTooltip('Move selected photos to another category'),
+    );
+    await tap(tester, find.byKey(const ValueKey('category-Bills')));
+    expect(storage.photos['a'], ['/none/Bills/2.jpg', '/none/Bills/1.jpg']);
+    // Back to all of them, as the No category filter has gone.
+    expect(find.textContaining('No category'), findsNothing);
+    expect(find.text('2 photos'), findsOneWidget);
+    final all = find.byKey(const ValueKey('filter-all'));
+    expect(tester.widget<ChoiceChip>(all).selected, isTrue);
+    await tap(tester, find.byTooltip('Add photos'));
+    await tap(tester, find.byKey(const ValueKey('category-Bills')));
+    expect(
+      tester.getSemantics(find.byKey(const ValueKey('category-Bills'))),
+      isSemantics(isSelected: true, isButton: true),
+    );
   });
 
   testWidgets('the gallery fits a small phone with large text', (tester) async {

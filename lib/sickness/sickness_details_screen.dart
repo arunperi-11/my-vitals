@@ -13,8 +13,10 @@ import '../theme/confirm_dialog.dart';
 import '../theme/detail_screen.dart';
 import '../tracker/tracker.dart';
 import '../tracker/tracker_section.dart';
+import 'add_photos_sheet.dart';
 import 'known_symptoms.dart';
 import 'notes_section.dart';
+import 'photo_category.dart';
 import 'photo_gallery.dart';
 import 'sickness.dart';
 import 'sickness_sheet.dart';
@@ -55,6 +57,7 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
 
   /// Null until read.
   List<File>? _photos;
+  PhotoFilter _filter = PhotoFilter.all;
   bool _busy = false;
   bool _failed = false;
 
@@ -125,41 +128,9 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
   }
 
   Future<void> _addPhotos() async {
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: AppColors.mist,
-      isScrollControlled: true,
-      builder: (context) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final (icon, label, source) in const [
-                (
-                  Icons.photo_camera_outlined,
-                  'Take a photo',
-                  ImageSource.camera,
-                ),
-                (
-                  Icons.photo_library_outlined,
-                  'Choose from Photos',
-                  ImageSource.gallery,
-                ),
-              ])
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-                  leading: Icon(icon, color: AppColors.green),
-                  title: Text(label),
-                  onTap: () => Navigator.of(context).pop(source),
-                ),
-              const SizedBox(height: 12),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (source == null || !mounted) return;
+    final choice = await showAddPhotosSheet(context);
+    if (choice == null || !mounted) return;
+    final (category, source) = choice;
 
     final List<XFile> picked;
     try {
@@ -186,11 +157,29 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
     try {
       await widget.store.addPhotos(widget.member, _sickness, [
         for (final photo in picked) photo.path,
-      ]);
+      ], category);
+      // Keep the new photos in view.
+      if (!_filter.matchesCategory(category)) {
+        setState(() => _filter = PhotoFilter.all);
+      }
     } catch (error, stack) {
       _report(error, stack, "Couldn't save the photo. Please try again.");
     }
     await _loadPhotos();
+  }
+
+  Future<void> _movePhotos(List<File> photos, PhotoCategory category) async {
+    try {
+      await widget.store.movePhotos(photos, category);
+    } finally {
+      await _loadPhotos();
+    }
+    // Its chip is gone once every photo has a category.
+    if (mounted &&
+        _filter == PhotoFilter.none &&
+        !(_photos ?? const []).any(PhotoFilter.none.matches)) {
+      setState(() => _filter = PhotoFilter.all);
+    }
   }
 
   Future<void> _deletePhotos(List<File> photos) async {
@@ -263,7 +252,13 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
               sizing: StackFit.expand,
               children: [
                 DetailScroll(child: _buildDetails()),
-                PhotoGallery(photos: _photos, onDelete: _deletePhotos),
+                PhotoGallery(
+                  photos: _photos,
+                  filter: _filter,
+                  onFilter: (filter) => setState(() => _filter = filter),
+                  onMove: _movePhotos,
+                  onDelete: _deletePhotos,
+                ),
               ],
             ),
           ),

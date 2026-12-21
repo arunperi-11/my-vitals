@@ -1,5 +1,13 @@
 # Changes
 
+## v1.3
+
+- Photos of a sickness have a category: Evidence, Prescription or Bills.
+  A category must be chosen before taking or choosing photos.
+- The Gallery can be filtered by category, and selected photos can be moved
+  to another category.
+- Photos added before categories show under No category until moved.
+
 ## v1.2
 
 - Symptoms are chosen from a list of 15 common ones, each with a short

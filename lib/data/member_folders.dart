@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../family/family_member.dart';
 import '../sickness/note.dart';
+import '../sickness/photo_category.dart';
 import '../sickness/sickness.dart';
 import '../tracker/tracker.dart';
 import 'family_storage.dart';
@@ -261,11 +262,20 @@ class MemberFolders implements FamilyStorage {
   @override
   Future<List<File>> loadPhotos(FamilyMember member, Sickness sickness) async {
     final folder = _photosOf(member, sickness);
-    if (!await folder.exists()) return [];
-    return [
-      await for (final file in folder.list(followLinks: false))
-        if (file is File && !file.path.endsWith('.new')) file,
-    ]..sort((a, b) => p.basename(b.path).compareTo(p.basename(a.path)));
+    // Photos added before categories sit in the folder itself.
+    final photos = <File>[];
+    for (final place in [
+      folder,
+      for (final category in PhotoCategory.values)
+        Directory(p.join(folder.path, category.folder)),
+    ]) {
+      if (!await place.exists()) continue;
+      await for (final file in place.list(followLinks: false)) {
+        if (file is File && !file.path.endsWith('.new')) photos.add(file);
+      }
+    }
+    return photos
+      ..sort((a, b) => p.basename(b.path).compareTo(p.basename(a.path)));
   }
 
   @override
@@ -273,8 +283,11 @@ class MemberFolders implements FamilyStorage {
     FamilyMember member,
     Sickness sickness,
     List<String> paths,
+    PhotoCategory category,
   ) async {
-    final folder = _photosOf(member, sickness);
+    final folder = Directory(
+      p.join(_photosOf(member, sickness).path, category.folder),
+    );
     await folder.create(recursive: true);
     var at = DateTime.now();
     for (final path in paths) {
@@ -309,6 +322,26 @@ class MemberFolders implements FamilyStorage {
       await file.delete();
     } on FileSystemException {
       // Harmless.
+    }
+  }
+
+  @override
+  Future<void> movePhotos(List<File> photos, PhotoCategory category) async {
+    for (final photo in photos) {
+      if (PhotoCategory.of(photo) == category) continue;
+      final home = PhotoCategory.of(photo) == null
+          ? p.dirname(photo.path)
+          : p.dirname(p.dirname(photo.path));
+      final folder = Directory(p.join(home, category.folder));
+      await folder.create(recursive: true);
+      // The name keeps its place in time. A clash gets a number added.
+      final name = p.basenameWithoutExtension(photo.path);
+      final type = p.extension(photo.path);
+      var target = File(p.join(folder.path, '$name$type'));
+      for (var n = 2; await target.exists(); n++) {
+        target = File(p.join(folder.path, '$name-$n$type'));
+      }
+      await photo.rename(target.path);
     }
   }
 
