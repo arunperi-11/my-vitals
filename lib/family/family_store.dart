@@ -231,11 +231,17 @@ class FamilyStore extends ChangeNotifier {
               clock.minute,
             );
             if (due.isEmpty || !at.isAfter(now)) continue;
+            // Such as "Mucolox (2.5 ml, last day)".
             final names = [
               for (final medicine in due)
-                medicine.lastDay == day
-                    ? '${medicine.name} (last day)'
-                    : medicine.name,
+                switch ([
+                  ?medicine.dose,
+                  if (medicine.lastDay == day) 'last day',
+                ]) {
+                  final notes when notes.isNotEmpty =>
+                    '${medicine.name} (${notes.join(', ')})',
+                  _ => medicine.name,
+                },
             ];
             alerts.add((
               tag: medicineTagOf(member),

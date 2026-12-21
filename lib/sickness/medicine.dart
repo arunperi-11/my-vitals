@@ -48,6 +48,7 @@ class Medicine {
     this.photo,
     this.remind = false,
     this.days,
+    this.dose,
   });
 
   factory Medicine.create({
@@ -56,6 +57,7 @@ class Medicine {
     required Food food,
     bool remind = true,
     int? days,
+    String? dose,
   }) {
     final now = DateTime.now();
     return Medicine(
@@ -66,6 +68,7 @@ class Medicine {
       addedAt: now,
       remind: remind,
       days: days,
+      dose: dose,
     );
   }
 
@@ -86,6 +89,13 @@ class Medicine {
   /// How many days the doctor said to take it, from the day it was added.
   /// Null for medicines saved before this was asked.
   final int? days;
+
+  /// How much to take each time, such as "2.5 ml" or "1 tablet". Null when
+  /// not given, and for medicines saved before this was asked.
+  final String? dose;
+
+  /// Such as "2.5 ml · After food", or the food alone without a dose.
+  String get howToTake => [?dose, food.label].join(' · ');
 
   /// The day it was added, when taking it starts.
   DateTime get startedOn => DateTime(addedAt.year, addedAt.month, addedAt.day);
@@ -129,6 +139,7 @@ class Medicine {
     String? Function()? photo,
     bool? remind,
     int? days,
+    String? Function()? dose,
   }) => Medicine(
     id: id,
     name: name ?? this.name,
@@ -138,6 +149,7 @@ class Medicine {
     photo: photo == null ? this.photo : photo(),
     remind: remind ?? this.remind,
     days: days ?? this.days,
+    dose: dose == null ? this.dose : dose(),
   );
 
   Map<String, Object?> toJson() => {
@@ -149,6 +161,7 @@ class Medicine {
     'photo': photo,
     'remind': remind,
     'days': days,
+    'dose': dose,
   };
 
   /// Throws when [json] isn't a saved medicine.
@@ -165,5 +178,6 @@ class Medicine {
     // Saved before medicine reminders.
     remind: json['remind'] as bool? ?? false,
     days: json['days'] as int?,
+    dose: json['dose'] as String?,
   );
 }

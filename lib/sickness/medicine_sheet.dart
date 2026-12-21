@@ -64,6 +64,9 @@ class _MedicineSheetState extends State<_MedicineSheet> {
   late final _name = TextEditingController(
     text: widget.editing?.name ?? widget.draft?.name,
   );
+  late final _dose = TextEditingController(
+    text: widget.editing?.dose ?? widget.draft?.dose,
+  );
   late final _days = TextEditingController(
     text: (widget.editing?.days ?? widget.draft?.days)?.toString(),
   );
@@ -89,6 +92,7 @@ class _MedicineSheetState extends State<_MedicineSheet> {
   @override
   void dispose() {
     _name.dispose();
+    _dose.dispose();
     _days.dispose();
     super.dispose();
   }
@@ -177,10 +181,19 @@ class _MedicineSheetState extends State<_MedicineSheet> {
         if (_times.contains(time)) time,
     ];
     final editing = widget.editing;
+    final typedDose = _dose.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final dose = typedDose.isEmpty ? null : typedDose;
     final medicine = editing == null
-        ? Medicine.create(name: name, times: times, food: food, days: days)
+        ? Medicine.create(
+            name: name,
+            times: times,
+            food: food,
+            days: days,
+            dose: dose,
+          )
         : editing.copyWith(
             days: days,
+            dose: () => dose,
             name: name,
             times: times,
             food: food,
@@ -391,6 +404,18 @@ class _MedicineSheetState extends State<_MedicineSheet> {
           ),
           if (_checked && _typed.isEmpty)
             const ErrorText('Enter the name of the medicine'),
+          const FieldLabel('Dose (optional)'),
+          TextField(
+            key: const ValueKey('medicine-dose'),
+            controller: _dose,
+            maxLength: 30,
+            textInputAction: TextInputAction.done,
+            decoration: const InputDecoration(
+              hintText: 'Ex: 5 ml or 1 tablet',
+              helperText: 'How much to take each time.',
+              counterText: '',
+            ),
+          ),
           const FieldLabel('Photo'),
           _buildPhoto(),
           const FieldLabel('When to take it'),

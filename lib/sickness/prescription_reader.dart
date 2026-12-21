@@ -79,10 +79,14 @@ class MedicineDraft {
     this.times = const {},
     this.food,
     this.days,
+    this.dose,
     this.asNeeded = false,
   });
 
   final String name;
+
+  /// How much to take each time, such as "2.5 ml" or "1 tablet".
+  final String? dose;
   final Set<DoseTime> times;
   final Food? food;
   final int? days;
@@ -96,7 +100,8 @@ class MedicineDraft {
 
   @override
   String toString() =>
-      'MedicineDraft($name, $times, $food, $days${asNeeded ? ', SOS' : ''})';
+      'MedicineDraft($name, $dose, $times, $food, $days'
+      '${asNeeded ? ', SOS' : ''})';
 }
 
 /// The kind of medicine, which starts each line of a prescription:
@@ -361,6 +366,13 @@ List<MedicineDraft>? _readTable(List<TextRow> rows) {
         ?_draft(
           nameText(record.first),
           record.map((row) => row.text).join('  '),
+          // How much is in the columns after the name, not the bottle size
+          // beside it: "Babygesic (15 ml)  1.5 ml".
+          doseFrom: [
+            for (final row in record)
+              for (final piece in row.pieces)
+                if ((piece.left + piece.right) / 2 >= edge) piece.text,
+          ].join('  '),
         ),
     ];
   }
@@ -418,7 +430,7 @@ MedicineDraft? _draftOf(List<String> block) {
 }
 
 /// A medicine named at the start of [named], taken as [text] says.
-MedicineDraft? _draft(String named, String text) {
+MedicineDraft? _draft(String named, String text, {String? doseFrom}) {
   // A strength in brackets is part of the name: "Fenixa (30 mg)".
   final first = named
       .replaceFirst(_form, '')
@@ -438,6 +450,10 @@ MedicineDraft? _draft(String named, String text) {
       _asNeeded.hasMatch(text) || (days == null && _onlyIf.hasMatch(text));
   return MedicineDraft(
     name: name.length > 80 ? name.substring(0, 80).trim() : name,
+    dose: _doseIn(
+      // Not a bottle size in brackets: "Babygesic (15 ml)".
+      doseFrom ?? text.replaceAll(RegExp(r'\([^()]{0,30}\)'), ' '),
+    ),
     times: _timesIn(text),
     food: _foodIn(text),
     // Taken when needed, it has no set number of days.
@@ -507,4 +523,32 @@ int? _daysIn(String text) {
     _ => null,
   };
   return days != null && days >= 1 && days <= 365 ? days : null;
+}
+
+/// How much to take each time: "2.5 ml", "½ tablet", "2 drops".
+final _dose = RegExp(
+  r'(?<![\d.,/])(\d{1,3}(?:\.\d{1,2})?|½|1/2)\s*'
+  r'(ml|drops?|tabs?|tablets?|caps?|capsules?|sachets?|respules?|nebules?|'
+  r'puffs?|tsp|teaspoons?|units?)\b',
+  caseSensitive: false,
+);
+
+String? _doseIn(String text) {
+  final match = _dose.firstMatch(text);
+  if (match == null) return null;
+  final amount = match.group(1)! == '1/2' ? '½' : match.group(1)!;
+  final unit = switch (match.group(2)!.toLowerCase()) {
+    'ml' => 'ml',
+    'tsp' || 'teaspoon' || 'teaspoons' => 'tsp',
+    'tab' || 'tabs' || 'tablet' || 'tablets' => 'tablet',
+    'cap' || 'caps' || 'capsule' || 'capsules' => 'capsule',
+    final other =>
+      other.endsWith('s') ? other.substring(0, other.length - 1) : other,
+  };
+  // "1 sachets" is one sachet; "2 drops", two.
+  final plural =
+      !const {'ml', 'tsp'}.contains(unit) &&
+      double.tryParse(amount) != null &&
+      double.parse(amount) > 1;
+  return '$amount $unit${plural ? 's' : ''}';
 }

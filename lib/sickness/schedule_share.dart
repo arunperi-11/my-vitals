@@ -356,7 +356,7 @@ class ScheduleCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '${medicine.food.label} · at '
+                  '${medicine.howToTake} · at '
                   '${clockLabel(remindAt(time, medicine.food))}',
                 ),
                 if (days != null && last != null) ...[

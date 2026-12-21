@@ -291,6 +291,13 @@ void main() {
     final course = syrup.copyWith(days: 3);
     expect(Medicine.fromJson(course.toJson()).days, 3);
     expect(syrup.days, isNull);
+    // How much each time; none for medicines saved before it was asked.
+    expect(syrup.dose, isNull);
+    final dosed = syrup.copyWith(dose: () => '2.5 ml');
+    expect(Medicine.fromJson(dosed.toJson()).dose, '2.5 ml');
+    expect(dosed.howToTake, '2.5 ml · ${syrup.food.label}');
+    expect(dosed.copyWith(dose: () => null).dose, isNull);
+    expect(syrup.howToTake, syrup.food.label);
     // Saved by v1.4, before reminders.
     expect(Medicine.fromJson(syrup.toJson()..remove('remind')).remind, isFalse);
   });

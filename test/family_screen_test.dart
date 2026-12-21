@@ -1642,6 +1642,8 @@ void main() {
       findsOneWidget,
     );
     await type(tester, find.byKey(const ValueKey('medicine-name')), ' Syrup ');
+    // Optional, and saved tidied.
+    await type(tester, find.byKey(const ValueKey('medicine-dose')), ' 5  ml ');
     await type(tester, find.byKey(const ValueKey('medicine-days')), '3');
     picker.next = ['/tmp/strip.jpg'];
     await tap(tester, find.text('Add photo'));
@@ -1681,7 +1683,12 @@ void main() {
     expect(alerts.medicines.last.title, 'Night medicine');
     expect(
       alerts.medicines.last.body,
-      'Time for Sam to take Syrup (last day), after food.',
+      'Time for Sam to take Syrup (5 ml, last day), after food.',
+    );
+    expect(alerts.medicines.first.body, contains('Syrup (5 ml),'));
+    expect(
+      find.textContaining('5 ml · After food · Day 1 of 3'),
+      findsNWidgets(2),
     );
     expect(
       alerts.medicines.where((a) => a.at.hour == 10).last.at,
@@ -1691,6 +1698,7 @@ void main() {
     expect(find.textContaining('10:00\u00a0AM'), findsOneWidget);
     expect(find.textContaining('9:00\u00a0PM'), findsOneWidget);
     expect(saved.name, 'Syrup');
+    expect(saved.dose, '5 ml');
     expect(saved.times, [DoseTime.morning, DoseTime.night]);
     expect(saved.food, Food.after);
     expect(storage.medicinePhotos[saved.photo], '/tmp/strip.jpg');
@@ -2169,7 +2177,7 @@ void main() {
     expect(find.text('Medicines on the prescription'), findsOneWidget);
     expect(find.text('Ascoril 5 ml'), findsOneWidget);
     expect(
-      find.text('Morning, Afternoon, Night · After food · 5 days'),
+      find.text('5 ml · Morning, Afternoon, Night · After food · 5 days'),
       findsOneWidget,
     );
     // Only when needed: not ticked for set times.

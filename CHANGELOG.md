@@ -1,5 +1,14 @@
 # Changes
 
+## v1.11
+
+- Each medicine can have a dose: how much to take each time, such as
+  "2.5 ml" or "1 tablet". It's optional.
+- A prescription's dose is read from its Quantity column, not the bottle
+  size beside the name.
+- The dose shows in the schedule, in the shared picture, and in each
+  reminder: "Time for Sam to take Mucolox (2.5 ml), after food."
+
 ## v1.10
 
 - A medicine marked "use if fever" that also gives a number of days is

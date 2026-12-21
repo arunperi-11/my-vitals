@@ -51,6 +51,7 @@ class _Found {
               ],
               food: draft.food!,
               days: draft.days,
+              dose: draft.dose,
             )
           : null);
 }
@@ -104,6 +105,7 @@ class _PrescriptionSheetState extends State<_PrescriptionSheet> {
         times: medicine.times.toSet(),
         food: medicine.food,
         days: medicine.days,
+        dose: medicine.dose,
       ),
       null => found.draft,
     },
@@ -356,8 +358,9 @@ class _PrescriptionSheetState extends State<_PrescriptionSheet> {
     );
   }
 
-  /// Such as "Morning, Night · After food · 5 days".
+  /// Such as "2.5 ml · Morning, Night · After food · 5 days".
   static String _summary(Medicine medicine) => [
+    ?medicine.dose,
     medicine.times.map((time) => time.label).join(', '),
     medicine.food.label,
     if (medicine.days case final days?) days == 1 ? '1 day' : '$days days',

@@ -52,7 +52,7 @@ Future<AddMedicineWay?> showAddMedicineChoice(BuildContext context) =>
                 AddMedicineWay.typed,
                 Icons.edit_outlined,
                 'Type it in',
-                'Enter the name, when to take it and for how many days.',
+                'Enter the name, dose, when to take it and for how many days.',
               ),
             ])
               Padding(

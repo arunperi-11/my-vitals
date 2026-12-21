@@ -229,29 +229,41 @@ void main() {
   String shown(MedicineDraft d) =>
       '${d.name} | ${[for (final t in DoseTime.values)
         if (d.times.contains(t)) t.name].join(',')}'
-      ' | ${d.food?.name} | ${d.days}${d.asNeeded ? ' | SOS' : ''}';
+      ' | ${d.food?.name} | ${d.days}${d.asNeeded ? ' | SOS' : ''}'
+      ' | ${d.dose}';
 
   test('two more real prescriptions read in full', () {
     expect(readPrescriptionPieces(fixture('fever_prescription')).map(shown), [
       // "Use if fever" with 2 days: taken on set times for those days.
-      'Babygesic | morning,afternoon,night | after | 2',
-      'Meftal P | morning,afternoon,night | after | null | SOS',
-      'MUCOLOX-CET | morning,night | after | 5',
-      'Nasivion Paed | morning,afternoon,night | before | 3',
+      'Babygesic | morning,afternoon,night | after | 2 | 1.5 ml',
+      'Meftal P | morning,afternoon,night | after | null | SOS | 4 ml',
+      'MUCOLOX-CET | morning,night | after | 5 | 2.5 ml',
+      'Nasivion Paed | morning,afternoon,night | before | 3 | 2 drops',
       // A respule, "Thrice" read as "nrice" under a pen mark; no food said.
-      'DUOPRL LD | morning,afternoon,night | null | 5',
+      'DUOPRL LD | morning,afternoon,night | null | 5 | 1 respule',
     ]);
     expect(
       readPrescriptionPieces(fixture('swelling_prescription')).map(shown),
       [
-        'Advent | morning,night | after | 4',
-        'Ibugesic Plus | morning,afternoon,night | after | 2',
+        'Advent | morning,night | after | 4 | 1.5 ml',
+        'Ibugesic Plus | morning,afternoon,night | after | 2 | 3 ml',
         // "1 sachets" is how much, not part of the name; before lunch.
-        'Esmozip JR | afternoon | before | 5',
-        'UD pro BC | morning,night | after | 5',
-        'Nasivion Paed | morning,afternoon,night | before | 3',
+        'Esmozip JR | afternoon | before | 5 | 1 sachet',
+        'UD pro BC | morning,night | after | 5 | 1 respule',
+        'Nasivion Paed | morning,afternoon,night | before | 3 | 2 drops',
       ],
     );
+  });
+
+  test('how much to take each time', () {
+    String? dose(String line) => readPrescription([line]).single.dose;
+    expect(dose('Syp Azee 5 ml 6 hourly 3 days'), '5 ml');
+    expect(dose('Tab Dolo 650 ½ tab 1-0-1 x 5 days'), '½ tablet');
+    expect(dose('Tab Montek LC 1 tabs at night 10 days'), '1 tablet');
+    expect(dose('Drop Nasivion 2 drops bd 3 days'), '2 drops');
+    // A bottle size in brackets is not how much to take.
+    expect(dose('Drop Babygesic (15 ml) 1-1-1 after food 3 days'), isNull);
+    expect(dose('Tab Dolo 650 mg 1-0-1 after food 3 days'), isNull);
   });
 
   test('nothing is made up from text that is not a prescription', () {

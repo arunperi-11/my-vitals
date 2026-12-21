@@ -349,7 +349,7 @@ class _MedicineSectionState extends State<MedicineSection> {
                   const SizedBox(height: 2),
                   Text.rich(
                     TextSpan(
-                      text: [medicine.food.label, ?course].join(' · '),
+                      text: [medicine.howToTake, ?course].join(' · '),
                       children: [
                         if (medicine.remind && time != null) ...[
                           const TextSpan(text: '\n'),
