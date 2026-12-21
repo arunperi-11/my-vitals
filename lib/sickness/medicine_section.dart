@@ -10,6 +10,7 @@ import '../theme/section_heading.dart';
 import 'medicine.dart';
 import 'medicine_sheet.dart';
 import 'photo_viewer.dart';
+import 'schedule_share.dart';
 import 'sickness.dart';
 
 /// The medicines of a sickness, as a schedule: what to take in the morning,
@@ -97,6 +98,22 @@ class _MedicineSectionState extends State<MedicineSection> {
           addTooltip: 'Add medicine',
           // Adding to a list that couldn't be read would replace it.
           onAdd: medicines == null ? null : _open,
+          extra: switch (medicines
+              ?.where((m) => !m.finishedBy(_now))
+              .toList()) {
+            final current? when current.isNotEmpty => IconButton.filled(
+              onPressed: () => openScheduleShare(
+                context,
+                member: widget.member,
+                sickness: widget.sickness,
+                medicines: current,
+                photoOf: _photoOf,
+              ),
+              tooltip: 'Share schedule',
+              icon: const Icon(Icons.ios_share_rounded),
+            ),
+            _ => null,
+          },
         ),
         const SizedBox(height: 12),
         if (_unreadable)

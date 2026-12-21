@@ -1,5 +1,12 @@
 # Changes
 
+## v1.7
+
+- Share the medicine schedule as a picture, for whoever is looking after
+  the patient, such as over WhatsApp. It shows the medicines still being
+  taken, with their photos, grouped by morning, afternoon and night, with
+  the time, before or after food, and the day of how many.
+
 ## v1.6
 
 - Temperature reminders are set with a wheel, every 1 to 12 hours.

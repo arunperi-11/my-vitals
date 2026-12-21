@@ -1,13 +1,14 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 import 'package:my_vitals/app_version.dart';
 import 'package:my_vitals/data/family_storage.dart';
 import 'package:my_vitals/family/conditions_field.dart';
+import 'package:my_vitals/family/detailed_member_view.dart';
 import 'package:my_vitals/family/family_member.dart';
 import 'package:my_vitals/family/family_screen.dart';
 import 'package:my_vitals/family/family_store.dart';
@@ -15,21 +16,23 @@ import 'package:my_vitals/family/form_parts.dart';
 import 'package:my_vitals/family/measurement_field.dart';
 import 'package:my_vitals/family/member_avatar.dart';
 import 'package:my_vitals/family/member_form_screen.dart';
-import 'package:my_vitals/family/detailed_member_view.dart';
 import 'package:my_vitals/family/typed_list.dart';
 import 'package:my_vitals/sickness/known_symptoms.dart';
 import 'package:my_vitals/sickness/medicine.dart';
 import 'package:my_vitals/sickness/note.dart';
+import 'package:my_vitals/sickness/photo_category.dart';
+import 'package:my_vitals/sickness/photo_viewer.dart';
+import 'package:my_vitals/sickness/reminders.dart';
+import 'package:my_vitals/sickness/schedule_share.dart';
 import 'package:my_vitals/sickness/sickness.dart';
-import 'package:my_vitals/sickness/voice.dart';
 import 'package:my_vitals/sickness/sickness_details_screen.dart';
+import 'package:my_vitals/sickness/voice.dart';
 import 'package:my_vitals/theme/app_background.dart';
 import 'package:my_vitals/theme/app_theme.dart';
 import 'package:my_vitals/tracker/tracker.dart';
 import 'package:my_vitals/tracker/tracker_chart.dart';
-import 'package:my_vitals/sickness/photo_category.dart';
-import 'package:my_vitals/sickness/photo_viewer.dart';
-import 'package:my_vitals/sickness/reminders.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 
@@ -342,9 +345,17 @@ class FakePicker extends ImagePickerPlatform with MockPlatformInterfaceMixin {
   }
 }
 
+/// The one share sheet of every test, as [SharePlus] keeps the first it sees.
+final sharing = FakeShare();
+
 class FakeShare extends SharePlatform with MockPlatformInterfaceMixin {
   List<String> shared = [];
   ShareResultStatus status = ShareResultStatus.success;
+
+  void reset() {
+    shared = [];
+    status = ShareResultStatus.success;
+  }
 
   @override
   Future<ShareResult> share(ShareParams params) async {
@@ -421,6 +432,7 @@ class FakePlayer implements VoicePlayer {
 void main() {
   late FakeReminders alerts;
   setUp(() => reminders = alerts = FakeReminders());
+  setUpAll(() => SharePlatform.instance = sharing);
 
   const banner = 'Add your first family member';
 
@@ -1906,6 +1918,107 @@ void main() {
     );
   });
 
+  testWidgets('the medicine schedule is shared as a picture', (tester) async {
+    final share = sharing..reset();
+    final folder = Directory.systemTemp.createTempSync('schedule');
+    shareFolder = () async => folder;
+    addTearDown(() {
+      shareFolder = getTemporaryDirectory;
+      folder.deleteSync(recursive: true);
+    });
+    final now = DateTime.now();
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough', 'Fever'], DateTime(2026, 1, 5)),
+      ]
+      ..medicines['a'] = [
+        Medicine(
+          id: 'syrup',
+          name: 'Cough syrup',
+          times: [DoseTime.morning, DoseTime.night],
+          food: Food.after,
+          addedAt: DateTime(now.year, now.month, now.day - 1, 9),
+          days: 5,
+          photo: 'syrup.jpg',
+        ),
+        Medicine(
+          id: 'tablet',
+          name: 'Paracetamol',
+          times: [DoseTime.afternoon],
+          food: Food.before,
+          addedAt: DateTime(now.year, now.month, now.day, 9),
+        ),
+        Medicine(
+          id: 'done',
+          name: 'Old drops',
+          times: [DoseTime.morning],
+          food: Food.after,
+          addedAt: DateTime(now.year, now.month, now.day - 10, 9),
+          days: 2,
+        ),
+      ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Cough, Fever'));
+    await tap(tester, find.byTooltip('Share schedule'));
+
+    final card = find.byType(ScheduleCard);
+    Finder inCard(String text) =>
+        find.descendant(of: card, matching: find.text(text));
+    expect(inCard('For Sam'), findsOneWidget);
+    expect(inCard('Cough, Fever'), findsOneWidget);
+    // Only what is still being taken.
+    expect(inCard('Cough syrup'), findsNWidgets(2));
+    expect(inCard('Paracetamol'), findsOneWidget);
+    expect(inCard('Old drops'), findsNothing);
+    expect(inCard('After food · at 10:00 AM'), findsOneWidget);
+    expect(inCard('After food · at 9:00 PM'), findsOneWidget);
+    expect(inCard('Before food · at 12:00 PM'), findsOneWidget);
+    expect(
+      find.descendant(of: card, matching: find.textContaining('Day 2 of 5')),
+      findsNWidgets(2),
+    );
+
+    // The picture is drawn and saved for real, outside the test's clock.
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Share'));
+      for (var i = 0; i < 50 && share.shared.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    });
+    await tester.pump();
+    final picture = File(share.shared.single);
+    expect(p.basename(picture.path), 'Medicine schedule - Sam.png');
+    // A PNG, three times the card's width.
+    final bytes = picture.readAsBytesSync();
+    expect(bytes.sublist(1, 4), 'PNG'.codeUnits);
+    final width = ByteData.sublistView(bytes, 16, 20).getUint32(0);
+    // The card, and a white frame around it.
+    expect(width, (ScheduleCard.width + 24) * 3);
+  });
+
+  testWidgets('a finished schedule has nothing to share', (tester) async {
+    final now = DateTime.now();
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+      ]
+      ..medicines['a'] = [
+        Medicine(
+          id: 'done',
+          name: 'Old drops',
+          times: [DoseTime.morning],
+          food: Food.after,
+          addedAt: DateTime(now.year, now.month, now.day - 10, 9),
+          days: 2,
+        ),
+      ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Cough'));
+    expect(find.byTooltip('Share schedule'), findsNothing);
+  });
+
   test('medicine reminder times', () {
     String at(DoseTime time, Food food) => clockLabel(remindAt(time, food));
     expect(at(DoseTime.morning, Food.before), '7:30 AM');
@@ -1918,14 +2031,11 @@ void main() {
 
   testWidgets('photos are added, picked, shared and deleted', (tester) async {
     final picker = FakePicker();
-    final share = FakeShare();
+    final share = sharing..reset();
     final realPicker = ImagePickerPlatform.instance;
-    final realShare = SharePlatform.instance;
     ImagePickerPlatform.instance = picker;
-    SharePlatform.instance = share;
     addTearDown(() {
       ImagePickerPlatform.instance = realPicker;
-      SharePlatform.instance = realShare;
     });
     final storage = FakeStorage([sam])
       ..sicknesses['1'] = [
