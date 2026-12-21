@@ -1,5 +1,12 @@
 # Changes
 
+## v1.2
+
+- Symptoms are chosen from a list of 15 common ones, each with a short
+  description, plus Other for anything not listed.
+- Choosing Fever or chills adds a Temperature Tracker, and the form says so.
+- Sickness details show the description under each symptom.
+
 ## v1.1
 
 - Symptoms and the start date of a sickness can be edited.

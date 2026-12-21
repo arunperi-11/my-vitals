@@ -5,10 +5,11 @@ import '../family/form_parts.dart';
 import '../family/past_date_picker.dart';
 import '../family/typed_list.dart';
 import '../theme/app_colors.dart';
+import 'known_symptoms.dart';
 import 'sickness.dart';
 
-/// Asks for the symptoms and the day they started, or for changes to them when
-/// [editing].
+/// Asks for the symptoms, chosen from [knownSymptoms] or typed under Other,
+/// and the day they started. Or for changes to them when [editing].
 Future<void> showSicknessSheet(
   BuildContext context, {
   required FamilyMember member,
@@ -40,9 +41,21 @@ class _SicknessSheet extends StatefulWidget {
 }
 
 class _SicknessSheetState extends State<_SicknessSheet> {
+  /// Names from [knownSymptoms] that are ticked.
+  late final Set<String> _ticked = {
+    for (final symptom in widget.editing?.symptoms ?? const <String>[])
+      ?knownSymptom(symptom)?.name,
+  };
+
+  /// Symptoms saved before the list existed, or typed under Other, go back
+  /// under Other.
   late final _typed = TextEditingController(
-    text: widget.editing?.symptoms.join(', '),
+    text: [
+      for (final symptom in widget.editing?.symptoms ?? const <String>[])
+        if (knownSymptom(symptom) == null) symptom,
+    ].join(', '),
   );
+  late bool _other = _typed.text.isNotEmpty;
   late DateTime? _startedOn = widget.editing?.startedOn;
   bool _checked = false;
   bool _busy = false;
@@ -54,7 +67,23 @@ class _SicknessSheetState extends State<_SicknessSheet> {
     super.dispose();
   }
 
-  List<String> get _symptoms => withTyped(const [], _typed.text);
+  /// Ticked symptoms in list order, then what was typed. A listed symptom
+  /// typed under Other counts as ticked.
+  List<String> get _symptoms {
+    final typed = _other ? withTyped(const [], _typed.text) : const <String>[];
+    final ticked = {
+      ..._ticked,
+      for (final symptom in typed) ?knownSymptom(symptom)?.name,
+    };
+    return withTyped([
+      for (final symptom in knownSymptoms)
+        if (ticked.contains(symptom.name)) symptom.name,
+    ], typed.join(','));
+  }
+
+  void _toggle(String name) => setState(() {
+    if (!_ticked.remove(name)) _ticked.add(name);
+  });
 
   Future<void> _pickDate() async {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -97,66 +126,169 @@ class _SicknessSheetState extends State<_SicknessSheet> {
     if (mounted) Navigator.of(context).pop();
   }
 
+  Widget _option({
+    required String title,
+    required String description,
+    required bool ticked,
+    required VoidCallback onTap,
+  }) => CheckboxListTile(
+    value: ticked,
+    onChanged: (_) => onTap(),
+    title: Text(
+      title,
+      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+    ),
+    subtitle: Text(
+      description,
+      style: const TextStyle(
+        fontSize: 13.5,
+        height: 1.35,
+        color: AppColors.inkSoft,
+      ),
+    ),
+    controlAffinity: ListTileControlAffinity.leading,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+  );
+
   @override
   Widget build(BuildContext context) {
     final startedOn = _startedOn;
-    return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-        24,
-        0,
-        24,
-        24 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
+    final symptoms = _symptoms;
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(
-            header: true,
-            child: Text(
-              widget.editing == null ? 'Add sickness' : 'Edit sickness',
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      widget.editing == null ? 'Add sickness' : 'Edit sickness',
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const FieldLabel('Date started'),
+                  TapField(
+                    key: const ValueKey('date-started'),
+                    text: startedOn == null
+                        ? 'Select date'
+                        : MaterialLocalizations.of(context)
+                              .formatShortDate(startedOn),
+                    isEmpty: startedOn == null,
+                    icon: Icons.calendar_today_rounded,
+                    onTap: _pickDate,
+                  ),
+                  const FieldLabel('Symptoms'),
+                  Material(
+                    color: AppColors.white,
+                    shape: fieldShape,
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        for (final symptom in knownSymptoms)
+                          _option(
+                            title: symptom.name,
+                            description: symptom.description,
+                            ticked: _ticked.contains(symptom.name),
+                            onTap: () => _toggle(symptom.name),
+                          ),
+                        _option(
+                          title: 'Other',
+                          description: 'Something not on this list.',
+                          ticked: _other,
+                          onTap: () => setState(() => _other = !_other),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_other)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: TextField(
+                        key: const ValueKey('symptoms'),
+                        controller: _typed,
+                        autofocus: _typed.text.isEmpty,
+                        minLines: 1,
+                        maxLines: 4,
+                        maxLength: 300,
+                        keyboardType: TextInputType.text,
+                        textCapitalization: TextCapitalization.sentences,
+                        textInputAction: TextInputAction.done,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                          hintText: 'Ear pain, back pain',
+                          helperText: 'Other symptoms, separated by commas',
+                          helperMaxLines: 3,
+                          helperStyle: TextStyle(
+                            fontSize: 13,
+                            color: AppColors.inkSoft,
+                          ),
+                          counterText: '',
+                        ),
+                      ),
+                    ),
+                  if (Sickness.hasFeverIn(symptoms))
+                    const Padding(
+                      padding: EdgeInsets.only(top: 12),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.thermostat_rounded,
+                            size: 20,
+                            color: AppColors.green,
+                          ),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'A Temperature Tracker will be added for this '
+                              'sickness.',
+                              style: TextStyle(fontSize: 14, height: 1.35),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                ],
+              ),
             ),
           ),
-          const FieldLabel('Symptoms'),
-          TextField(
-            key: const ValueKey('symptoms'),
-            controller: _typed,
-            autofocus: true,
-            minLines: 1,
-            maxLines: 4,
-            maxLength: 300,
-            keyboardType: TextInputType.text,
-            textCapitalization: TextCapitalization.sentences,
-            textInputAction: TextInputAction.done,
-            onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              hintText: 'Fever, cough, headache',
-              helperText: 'Separate with commas',
-              helperMaxLines: 3,
-              helperStyle: TextStyle(fontSize: 13, color: AppColors.inkSoft),
-              counterText: '',
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              24,
+              8,
+              24,
+              16 + MediaQuery.paddingOf(context).bottom,
             ),
-          ),
-          if (_checked && _symptoms.isEmpty)
-            const ErrorText('Enter at least one symptom'),
-          const FieldLabel('Date started'),
-          TapField(
-            key: const ValueKey('date-started'),
-            text: startedOn == null
-                ? 'Select date'
-                : MaterialLocalizations.of(context).formatShortDate(startedOn),
-            isEmpty: startedOn == null,
-            icon: Icons.calendar_today_rounded,
-            onTap: _pickDate,
-          ),
-          if (_checked && startedOn == null)
-            const ErrorText('Choose the date it started'),
-          if (_failed) const ErrorText("Couldn't save. Please try again."),
-          const SizedBox(height: 20),
-          FilledButton(
-            onPressed: _busy ? null : _save,
-            style: FilledButton.styleFrom(minimumSize: const Size(48, 54)),
-            child: const Text('Save'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_checked && startedOn == null)
+                  const ErrorText('Choose the date it started'),
+                if (_checked && symptoms.isEmpty)
+                  const ErrorText('Choose at least one symptom'),
+                if (_failed)
+                  const ErrorText("Couldn't save. Please try again."),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: _busy ? null : _save,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(48, 54),
+                  ),
+                  child: const Text('Save'),
+                ),
+              ],
+            ),
           ),
         ],
       ),

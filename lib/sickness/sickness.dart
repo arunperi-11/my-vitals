@@ -39,7 +39,10 @@ class Sickness {
   final DateTime addedAt;
 
   /// Whether any symptom points to a fever, so temperature is worth tracking.
-  bool get hasFever => symptoms.any(
+  bool get hasFever => hasFeverIn(symptoms);
+
+  /// Whether any of [symptoms] points to a fever.
+  static bool hasFeverIn(List<String> symptoms) => symptoms.any(
     (symptom) => _fever.hasMatch(symptom) && !_notFever.hasMatch(symptom),
   );
 

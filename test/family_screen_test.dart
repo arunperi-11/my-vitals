@@ -16,6 +16,7 @@ import 'package:my_vitals/family/member_avatar.dart';
 import 'package:my_vitals/family/member_form_screen.dart';
 import 'package:my_vitals/family/detailed_member_view.dart';
 import 'package:my_vitals/family/typed_list.dart';
+import 'package:my_vitals/sickness/known_symptoms.dart';
 import 'package:my_vitals/sickness/note.dart';
 import 'package:my_vitals/sickness/sickness.dart';
 import 'package:my_vitals/sickness/voice.dart';
@@ -342,6 +343,18 @@ void main() {
     await tester.enterText(field, text);
     await tester.pumpAndSettle();
   }
+
+  /// An option on the sickness form, not the screen behind it.
+  Finder option(String name) =>
+      find.descendant(of: find.byType(BottomSheet), matching: find.text(name));
+  bool ticked(WidgetTester tester, String name) => tester
+      .widget<CheckboxListTile>(
+        find.ancestor(
+          of: option(name),
+          matching: find.byType(CheckboxListTile),
+        ),
+      )
+      .value!;
 
   final yes = find.byKey(const ValueKey('allergies-Yes'));
   final shownHeight = find.byKey(const ValueKey('shown-height'));
@@ -964,14 +977,32 @@ void main() {
     expect(find.textContaining('No sickness added yet'), findsOneWidget);
 
     await tap(tester, find.byTooltip('Add sickness'));
-    await tap(tester, find.text('Save'));
-    expect(find.text('Enter at least one symptom'), findsOneWidget);
-    expect(find.text('Choose the date it started'), findsOneWidget);
+    expect(
+      find.byType(CheckboxListTile),
+      findsNWidgets(knownSymptoms.length + 1),
+    );
+    expect(find.text('Loose, watery stools.'), findsOneWidget);
     final symptoms = find.byKey(const ValueKey('symptoms'));
+    expect(symptoms, findsNothing);
+    await tap(tester, find.text('Save'));
+    expect(find.text('Choose at least one symptom'), findsOneWidget);
+    expect(find.text('Choose the date it started'), findsOneWidget);
+
+    await tap(tester, option('Cough'));
+    expect(find.text('Choose at least one symptom'), findsNothing);
+    final feverNote = find.textContaining('Temperature Tracker will be added');
+    expect(feverNote, findsNothing);
+    await tap(tester, option('Fever or chills'));
+    expect(feverNote, findsOneWidget);
+    await tap(tester, option('Fever or chills'));
+    expect(feverNote, findsNothing);
+    await tap(tester, option('Fever or chills'));
+
+    // Typed symptoms come after the ticked ones. One that's on the list
+    // counts as ticked, and repeats are left out.
+    await tap(tester, option('Other'));
     await type(tester, symptoms, ' , ,');
-    expect(find.text('Enter at least one symptom'), findsOneWidget);
-    await type(tester, symptoms, 'Fever, sore  throat,, fever');
-    expect(find.text('Enter at least one symptom'), findsNothing);
+    await type(tester, symptoms, 'Ear  pain,, sore throat; cough, ear pain');
     await tap(tester, find.text('Select date'));
     await tap(tester, find.text('OK'));
     expect(find.text('Choose the date it started'), findsNothing);
@@ -984,15 +1015,46 @@ void main() {
     await tap(tester, find.text('Save'));
 
     final saved = storage.sicknesses['1']!.single;
-    expect(saved.symptoms, ['Fever', 'sore throat']);
+    expect(saved.symptoms, [
+      'Fever or chills',
+      'Cough',
+      'Sore throat',
+      'Ear pain',
+    ]);
     expect(saved.startedOn, DateUtils.dateOnly(DateTime.now()));
 
-    await tap(tester, find.text('Fever, sore throat'));
+    await tap(tester, find.textContaining('Fever or chills, Cough'));
     expect(find.byType(SicknessDetailsScreen), findsOneWidget);
     expect(find.text('Sickness details'), findsOneWidget);
-    expect(find.text('sore throat'), findsOneWidget);
+    for (final symptom in saved.symptoms.take(3)) {
+      expect(find.text(knownSymptom(symptom)!.description), findsOneWidget);
+    }
+    expect(find.text('Ear pain'), findsOneWidget);
+    expect(find.text('Temperature Tracker'), findsOneWidget);
     await tap(tester, find.byTooltip('Back'));
     expect(find.byType(DetailedMemberView), findsOneWidget);
+  });
+
+  testWidgets('a sickness is saved only with a symptom', (tester) async {
+    await pumpScreen(tester, FakeStorage([sam]));
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.byTooltip('Add sickness'));
+    await tap(tester, find.text('Select date'));
+    await tap(tester, find.text('OK'));
+    // Other on its own, with nothing typed, isn't a symptom.
+    await tap(tester, option('Other'));
+    await tap(tester, find.text('Save'));
+    expect(find.text('Choose at least one symptom'), findsOneWidget);
+    await type(tester, find.byKey(const ValueKey('symptoms')), 'Fever');
+    expect(
+      find.textContaining('Temperature Tracker will be added'),
+      findsOneWidget,
+    );
+    // What was typed is kept aside while Other is unticked.
+    await tap(tester, option('Other'));
+    expect(find.text('Choose at least one symptom'), findsOneWidget);
+    await tap(tester, option('Other'));
+    expect(find.text('Choose at least one symptom'), findsNothing);
   });
 
   testWidgets('sicknesses are listed newest first and can be deleted', (
@@ -1040,47 +1102,58 @@ void main() {
   testWidgets('symptoms can be edited', (tester) async {
     final storage = FakeStorage([sam])
       ..sicknesses['1'] = [
-        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+        sick('a', ['cough', 'Ear pain'], DateTime(2026, 1, 5)),
       ];
     await pumpScreen(tester, storage);
     await tap(tester, find.text('Sam'));
-    await tap(tester, find.text('Cough'));
+    await tap(tester, find.text('cough, Ear pain'));
+    expect(find.text(knownSymptom('Cough')!.description), findsOneWidget);
     expect(find.text('Temperature Tracker'), findsNothing);
 
-    final symptoms = find.byKey(const ValueKey('symptoms'));
-    Future<void> change(String text) async {
+    Future<void> change(List<String> toggled) async {
       await tap(tester, find.byTooltip('Edit symptoms'));
-      await type(tester, symptoms, text);
+      for (final name in toggled) {
+        await tap(tester, option(name));
+      }
       await tap(tester, find.text('Save'));
     }
 
+    // Saved before the list existed: what matches is ticked, the rest goes
+    // under Other.
     await tap(tester, find.byTooltip('Edit symptoms'));
     expect(find.text('Edit sickness'), findsOneWidget);
-    expect(textOf(tester, symptoms), 'Cough');
-    await type(tester, symptoms, '');
+    expect(ticked(tester, 'Cough'), isTrue);
+    expect(ticked(tester, 'Headache'), isFalse);
+    expect(ticked(tester, 'Other'), isTrue);
+    final symptoms = find.byKey(const ValueKey('symptoms'));
+    expect(textOf(tester, symptoms), 'Ear pain');
+    await tap(tester, option('Cough'));
+    await tap(tester, option('Other'));
     await tap(tester, find.text('Save'));
-    expect(find.text('Enter at least one symptom'), findsOneWidget);
-    await type(tester, symptoms, 'Dry cough, Fever');
+    expect(find.text('Choose at least one symptom'), findsOneWidget);
+    await tap(tester, option('Fever or chills'));
+    await tap(tester, option('Other'));
     await tap(tester, find.text('Save'));
     final saved = storage.sicknesses['1']!.single;
     expect((saved.id, saved.startedOn), ('a', DateTime(2026, 1, 5)));
-    expect(saved.symptoms, ['Dry cough', 'Fever']);
+    expect(saved.symptoms, ['Fever or chills', 'Ear pain']);
     expect(find.text('Temperature Tracker'), findsOneWidget);
 
     // Without temperatures the tracker goes with the fever. With some it
     // stays, so they can still be seen.
-    await change('Rash');
+    await change(['Fever or chills']);
     expect(find.text('Temperature Tracker'), findsNothing);
-    await change('Fever');
+    await change(['Fever or chills']);
     await tap(tester, find.byTooltip('Add temperature'));
     await type(tester, inputOf('temperature'), '39');
     await tap(tester, find.text('Save'));
-    await change('Rash');
+    await change(['Fever or chills', 'Body aches']);
     expect(find.text('39 °C'), findsOneWidget);
+    expect(find.text('Sore muscles or joint pain.'), findsOneWidget);
 
     await tap(tester, find.byTooltip('Back'));
-    expect(find.text('Rash'), findsOneWidget);
-    expect(find.text('Cough'), findsNothing);
+    expect(find.text('Body aches, Ear pain'), findsOneWidget);
+    expect(find.textContaining('Cough'), findsNothing);
   });
 
   testWidgets('notes are typed and deleted', (tester) async {
@@ -1356,6 +1429,9 @@ void main() {
     await tester.pumpAndSettle();
     await tap(tester, find.byKey(const ValueKey('sickness-a')));
     expect(find.byType(SicknessDetailsScreen), findsOneWidget);
+    await tap(tester, find.byTooltip('Edit symptoms'));
+    await tap(tester, option('Swollen glands'));
+    await tap(tester, find.text('Save'));
     await tester.ensureVisible(find.byTooltip('Play voice message'));
     await tap(tester, find.byTooltip('Add note'));
     await tap(tester, find.text('Save'));

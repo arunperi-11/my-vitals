@@ -13,6 +13,7 @@ import '../theme/confirm_dialog.dart';
 import '../theme/detail_screen.dart';
 import '../tracker/tracker.dart';
 import '../tracker/tracker_section.dart';
+import 'known_symptoms.dart';
 import 'notes_section.dart';
 import 'photo_gallery.dart';
 import 'sickness.dart';
@@ -297,30 +298,12 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
                     ),
                   ],
                 ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final symptom in sickness.symptoms)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.leaf,
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          symptom,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+                const SizedBox(height: 4),
+                for (final symptom in sickness.symptoms)
+                  _SymptomRow(
+                    name: symptom,
+                    description: knownSymptom(symptom)?.description,
+                  ),
                 const SizedBox(height: 16),
                 _buildDetail(
                   'Date started',
@@ -390,4 +373,51 @@ class _Label extends StatelessWidget {
     text,
     style: const TextStyle(fontSize: 13, color: AppColors.inkSoft),
   );
+}
+
+/// A symptom, with what it means when it's one from the list.
+class _SymptomRow extends StatelessWidget {
+  const _SymptomRow({required this.name, required this.description});
+
+  final String name;
+  final String? description;
+
+  @override
+  Widget build(BuildContext context) {
+    final description = this.description;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.mist,
+          border: const Border(
+            left: BorderSide(color: AppColors.green, width: 3),
+          ),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              name,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            ),
+            if (description != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                description,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  height: 1.35,
+                  color: AppColors.inkSoft,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }

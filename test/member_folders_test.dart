@@ -6,6 +6,7 @@ import 'package:my_vitals/data/member_folders.dart';
 import 'package:my_vitals/data/old_database.dart';
 import 'package:my_vitals/family/family_member.dart';
 import 'package:my_vitals/family/family_store.dart';
+import 'package:my_vitals/sickness/known_symptoms.dart';
 import 'package:my_vitals/sickness/note.dart';
 import 'package:my_vitals/sickness/sickness.dart';
 import 'package:my_vitals/tracker/tracker.dart';
@@ -317,6 +318,11 @@ void main() {
       'Cough', 'Hay fever', 'No fever', 'Fluid in ear', 'Temple pain', //
     ]) {
       expect(sick([symptom]).hasFever, isFalse, reason: symptom);
+    }
+    // Of the listed symptoms, only fever brings the temperature tracker.
+    for (final symptom in knownSymptoms) {
+      final fever = symptom.name == 'Fever or chills';
+      expect(sick([symptom.name]).hasFever, fever, reason: symptom.name);
     }
   });
 
