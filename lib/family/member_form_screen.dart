@@ -292,7 +292,7 @@ class _MemberFormScreenState extends State<MemberFormScreen> {
             maxLength: 60,
             onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
-              hintText: 'Full name',
+              hintText: 'Ex: Priya Sharma',
               counterText: '',
               errorText: _checked ? _nameError : null,
             ),

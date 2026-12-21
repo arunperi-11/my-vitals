@@ -65,18 +65,18 @@ abstract class _OneBoxEditor<U extends Enum> extends MeasurementEditor<U> {
   _OneBoxEditor(super.unit, {required this.noun});
 
   final String noun;
+
+  /// A typical value in [unit], shown as the placeholder.
+  String get sample;
   final _box = TextEditingController();
 
   /// The smallest and largest that make sense in [unit].
   (double, double) get range;
 
+  // Built each time, so the sample follows a switch of units.
   @override
-  late final inputs = [
-    (
-      controller: _box,
-      hint: '${noun[0].toUpperCase()}${noun.substring(1)}',
-      suffix: null,
-    ),
+  List<MeasurementInput> get inputs => [
+    (controller: _box, hint: 'Ex: $sample', suffix: null),
   ];
 
   @override
@@ -98,6 +98,12 @@ class WeightEditor extends _OneBoxEditor<WeightUnit> {
   WeightEditor(super.unit) : super(noun: 'weight');
 
   @override
+  String get sample => switch (unit) {
+    WeightUnit.kg => '62.5',
+    WeightUnit.lb => '138',
+  };
+
+  @override
   (double, double) get range => (unit.min, unit.max);
 
   @override
@@ -106,6 +112,12 @@ class WeightEditor extends _OneBoxEditor<WeightUnit> {
 
 class TemperatureEditor extends _OneBoxEditor<TemperatureUnit> {
   TemperatureEditor(super.unit) : super(noun: 'temperature');
+
+  @override
+  String get sample => switch (unit) {
+    TemperatureUnit.celsius => '37.5',
+    TemperatureUnit.fahrenheit => '99.5',
+  };
 
   @override
   (double, double) get range => (unit.min, unit.max);
@@ -124,10 +136,10 @@ class HeightEditor extends MeasurementEditor<HeightUnit> {
 
   @override
   List<MeasurementInput> get inputs => switch (unit) {
-    HeightUnit.cm => [(controller: _cm, hint: 'Height', suffix: null)],
+    HeightUnit.cm => [(controller: _cm, hint: 'Ex: 165', suffix: null)],
     HeightUnit.inch => [
-      (controller: _feet, hint: 'ft', suffix: 'ft'),
-      (controller: _inches, hint: 'in', suffix: 'in'),
+      (controller: _feet, hint: 'Ex: 5', suffix: 'ft'),
+      (controller: _inches, hint: 'Ex: 6', suffix: 'in'),
     ],
   };
 

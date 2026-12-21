@@ -1,5 +1,16 @@
 # Changes
 
+## v1.8
+
+- A prescription photo fills in the medicine schedule. When a photo is
+  added as a Prescription, it's read on the phone itself, printed or
+  handwritten, with nothing sent anywhere. Each medicine found is listed
+  with when to take it, before or after food, and for how many days.
+  Anything that couldn't be read is marked to fill in, and nothing is
+  added until it's checked.
+- Sample text in empty boxes starts with "Ex:", such as "Ex: Paracetamol
+  500 mg", so it reads as an example.
+
 ## v1.7
 
 - Share the medicine schedule as a picture, for whoever is looking after

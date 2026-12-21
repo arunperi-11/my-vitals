@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:my_vitals/sickness/prescription_reader.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:material_ui/material_ui.dart';
@@ -345,6 +346,22 @@ class FakePicker extends ImagePickerPlatform with MockPlatformInterfaceMixin {
   }
 }
 
+late FakeTextReader reading;
+
+/// Text "read" from photos: [lines] for each, or a failure.
+class FakeTextReader implements TextReader {
+  Map<String, List<String>> lines = {};
+  bool fails = false;
+  final readFrom = <String>[];
+
+  @override
+  Future<List<String>> read(String path) async {
+    readFrom.add(path);
+    if (fails) throw PlatformException(code: 'read_failed');
+    return lines[path] ?? const [];
+  }
+}
+
 /// The one share sheet of every test, as [SharePlus] keeps the first it sees.
 final sharing = FakeShare();
 
@@ -431,7 +448,10 @@ class FakePlayer implements VoicePlayer {
 
 void main() {
   late FakeReminders alerts;
-  setUp(() => reminders = alerts = FakeReminders());
+  setUp(() {
+    reminders = alerts = FakeReminders();
+    textReader = reading = FakeTextReader();
+  });
   setUpAll(() => SharePlatform.instance = sharing);
 
   const banner = 'Add your first family member';
@@ -2019,6 +2039,123 @@ void main() {
     expect(find.byTooltip('Share schedule'), findsNothing);
   });
 
+  testWidgets('a prescription fills the medicine schedule, once checked', (
+    tester,
+  ) async {
+    final picker = FakePicker();
+    final realPicker = ImagePickerPlatform.instance;
+    ImagePickerPlatform.instance = picker;
+    addTearDown(() => ImagePickerPlatform.instance = realPicker);
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+      ];
+    reading.lines['/none/Prescription/rx.jpg'] = [
+      'Dr. Meera Rao',
+      '1. Tab Paracetamol 500 mg  1-0-1  x 5 days  after food',
+      '2. Tab Cetirizine 10 mg  HS  5 days',
+      '3. Syp Ascoril 5 ml',
+      'Advice: plenty of fluids',
+    ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Cough'));
+    picker.next = ['/tmp/rx.jpg'];
+    await tap(tester, find.byTooltip('Add photos'));
+    await tap(tester, find.byKey(const ValueKey('category-Prescription')));
+    await tap(tester, find.text('Take a photo'));
+
+    expect(find.text('Medicines on the prescription'), findsOneWidget);
+    expect(find.text('Paracetamol 500 mg'), findsOneWidget);
+    expect(find.text('Morning, Night · After food · 5 days'), findsOneWidget);
+    expect(
+      find.text('Not read: before or after food. Tap to add.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Not read: when to take it, before or after food, how many days. '
+        'Tap to add.',
+      ),
+      findsOneWidget,
+    );
+    // Only what was read in full is chosen at first.
+    expect(find.text('Add 1 medicine'), findsOneWidget);
+
+    // Filling in what's missing chooses it.
+    await tap(tester, find.text('Cetirizine 10 mg'));
+    expect(find.text('Check medicine'), findsOneWidget);
+    expect(
+      textOf(tester, find.byKey(const ValueKey('medicine-name'))),
+      'Cetirizine 10 mg',
+    );
+    expect(textOf(tester, find.byKey(const ValueKey('medicine-days'))), '5');
+    await tap(tester, find.text('After food').last);
+    await tap(tester, find.text('Save'));
+    expect(find.text('Check medicine'), findsNothing);
+    expect(find.text('Night · After food · 5 days'), findsOneWidget);
+    expect(find.text('Add 2 medicines'), findsOneWidget);
+
+    await tap(tester, find.text('Add 2 medicines'));
+    expect(find.text('Medicines on the prescription'), findsNothing);
+    expect(find.text('Added 2 medicines to the schedule.'), findsOneWidget);
+    expect(
+      [for (final medicine in storage.medicines['a']!) medicine.name],
+      ['Paracetamol 500 mg', 'Cetirizine 10 mg'],
+    );
+    final cetirizine = storage.medicines['a']![1];
+    expect(cetirizine.times, [DoseTime.night]);
+    expect(cetirizine.food, Food.after);
+    expect(cetirizine.days, 5);
+    expect(alerts.medicines, isNotEmpty);
+    // The schedule shows them straight away.
+    await tester.dragUntilVisible(
+      find.byKey(ValueKey('medicine-night-${cetirizine.id}')),
+      find.byType(Scrollable).first,
+      const Offset(0, -200),
+    );
+    expect(find.byKey(ValueKey('medicine-night-${cetirizine.id}')), findsOne);
+  });
+
+  testWidgets("a prescription that can't be read adds nothing", (tester) async {
+    final picker = FakePicker();
+    final realPicker = ImagePickerPlatform.instance;
+    ImagePickerPlatform.instance = picker;
+    addTearDown(() => ImagePickerPlatform.instance = realPicker);
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+      ];
+    reading.fails = true;
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Cough'));
+    picker.next = ['/tmp/rx.jpg'];
+    await tap(tester, find.byTooltip('Add photos'));
+    await tap(tester, find.byKey(const ValueKey('category-Prescription')));
+    await tap(tester, find.text('Take a photo'));
+    expect(tester.takeException(), isA<PlatformException>());
+    expect(find.textContaining("Couldn't read the prescription"), findsOne);
+    await tap(tester, find.text('Close'));
+    // The photo is still kept.
+    expect(storage.photos['a'], hasLength(1));
+    expect(storage.medicines['a'] ?? const [], isEmpty);
+
+    // Other photos aren't read.
+    reading.fails = false;
+    picker.next = ['/tmp/bill.jpg'];
+    await tap(tester, find.byTooltip('Add photos'));
+    await tap(tester, find.byKey(const ValueKey('category-Bills')));
+    await tap(tester, find.text('Take a photo'));
+    expect(reading.readFrom, ['/none/Prescription/rx.jpg']);
+  });
+
+  testWidgets('sample text is shown as an example', (tester) async {
+    await pumpScreen(tester, FakeStorage([]));
+    await tap(tester, find.text('Add a member').first);
+    expect(find.text('Ex: Priya Sharma'), findsOneWidget);
+  });
+
   test('medicine reminder times', () {
     String at(DoseTime time, Food food) => clockLabel(remindAt(time, food));
     expect(at(DoseTime.morning, Food.before), '7:30 AM');
@@ -2070,6 +2207,9 @@ void main() {
     await tap(tester, find.byTooltip('Add photos'));
     await tap(tester, category(PhotoCategory.prescription));
     await tap(tester, find.text('Take a photo'));
+    // A prescription is read for medicines; this one has none.
+    expect(reading.readFrom, ['/none/Prescription/1.jpg']);
+    await tap(tester, find.text('Close'));
     expect(find.text('1 photo'), findsOneWidget);
     picker.next = ['/tmp/3.jpg', '/tmp/2.jpg'];
     await tap(tester, find.byTooltip('Add photos'));

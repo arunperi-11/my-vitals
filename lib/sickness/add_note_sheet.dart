@@ -97,7 +97,7 @@ class _AddNoteSheetState extends State<_AddNoteSheet> {
           textCapitalization: TextCapitalization.sentences,
           onChanged: (_) => setState(() {}),
           decoration: const InputDecoration(
-            hintText: 'Medicines taken, how they feel, doctor’s advice',
+            hintText: 'Ex: Took the syrup at 9 AM, fever is down',
             hintMaxLines: 3,
             counterText: '',
           ),

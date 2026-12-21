@@ -225,7 +225,7 @@ class _SicknessSheetState extends State<_SicknessSheet> {
                         textInputAction: TextInputAction.done,
                         onChanged: (_) => setState(() {}),
                         decoration: const InputDecoration(
-                          hintText: 'Ear pain, back pain',
+                          hintText: 'Ex: Ear pain, back pain',
                           helperText: 'Other symptoms, separated by commas',
                           helperMaxLines: 3,
                           helperStyle: TextStyle(

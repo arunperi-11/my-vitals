@@ -19,6 +19,7 @@ import 'medicine_section.dart';
 import 'notes_section.dart';
 import 'photo_category.dart';
 import 'photo_gallery.dart';
+import 'prescription_sheet.dart';
 import 'sickness.dart';
 import 'sickness_sheet.dart';
 import 'temperature_reminder_card.dart';
@@ -61,6 +62,9 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
   /// Null until read.
   List<File>? _photos;
   PhotoFilter _filter = PhotoFilter.all;
+
+  /// Changed to read the medicines again, after some are added here.
+  int _medicinesRead = 0;
   bool _busy = false;
   bool _failed = false;
 
@@ -157,18 +161,55 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
     }
     if (picked.isEmpty || !mounted) return;
     _tabs.animateTo(_galleryTab);
+    final paths = [for (final photo in picked) photo.path];
+    final before = {for (final photo in _photos ?? const <File>[]) photo.path};
     try {
-      await widget.store.addPhotos(widget.member, _sickness, [
-        for (final photo in picked) photo.path,
-      ], category);
+      await widget.store.addPhotos(widget.member, _sickness, paths, category);
       // Keep the new photos in view.
       if (!_filter.matchesCategory(category)) {
         setState(() => _filter = PhotoFilter.all);
       }
     } catch (error, stack) {
       _report(error, stack, "Couldn't save the photo. Please try again.");
+      await _loadPhotos();
+      return;
     }
     await _loadPhotos();
+    // The picked files are gone once copied in; read the copies kept.
+    final added = [
+      for (final photo in _photos ?? const <File>[])
+        if (!before.contains(photo.path)) photo.path,
+    ];
+    if (category == PhotoCategory.prescription && added.isNotEmpty && mounted) {
+      await _fillSchedule(added);
+    }
+  }
+
+  /// Reads the medicines on a prescription into the schedule, once checked.
+  Future<void> _fillSchedule(List<String> photos) async {
+    final sickness = _sickness;
+    final added = await showPrescriptionSheet(
+      context,
+      photos: photos,
+      onAdd: (medicines) async {
+        for (final (medicine, photo) in medicines) {
+          await widget.store.saveMedicine(
+            widget.member,
+            sickness,
+            medicine,
+            newPhoto: photo,
+          );
+        }
+      },
+    );
+    if (added == null || added == 0 || !mounted) return;
+    setState(() => _medicinesRead++);
+    _tabs.animateTo(0);
+    _say(
+      added == 1
+          ? 'Added 1 medicine to the schedule.'
+          : 'Added $added medicines to the schedule.',
+    );
   }
 
   Future<void> _movePhotos(List<File> photos, PhotoCategory category) async {
@@ -339,6 +380,7 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
         ],
         const SizedBox(height: 24),
         MedicineSection(
+          key: ValueKey(_medicinesRead),
           store: widget.store,
           member: widget.member,
           sickness: sickness,

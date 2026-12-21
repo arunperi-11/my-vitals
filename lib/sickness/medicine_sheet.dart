@@ -7,14 +7,18 @@ import 'package:material_ui/material_ui.dart';
 import '../family/form_parts.dart';
 import '../theme/app_colors.dart';
 import 'medicine.dart';
+import 'prescription_reader.dart';
 import 'reminders.dart';
 
 /// Asks for a medicine's name, photo, when it's taken and whether before or
 /// after food. Or for changes to it when [editing], which can also delete it.
+/// A [draft] read from a prescription fills it in, to be checked.
 Future<void> showMedicineSheet(
   BuildContext context, {
   Medicine? editing,
+  MedicineDraft? draft,
   File? photo,
+  String? pickedPhoto,
   required Future<void> Function(Medicine medicine, String? newPhoto) onSave,
   Future<void> Function()? onDelete,
 }) => showModalBottomSheet<void>(
@@ -25,7 +29,9 @@ Future<void> showMedicineSheet(
   backgroundColor: AppColors.mist,
   builder: (_) => _MedicineSheet(
     editing: editing,
+    draft: draft,
     photo: photo,
+    pickedPhoto: pickedPhoto,
     onSave: onSave,
     onDelete: onDelete,
   ),
@@ -34,13 +40,19 @@ Future<void> showMedicineSheet(
 class _MedicineSheet extends StatefulWidget {
   const _MedicineSheet({
     required this.editing,
+    required this.draft,
     required this.photo,
+    required this.pickedPhoto,
     required this.onSave,
     required this.onDelete,
   });
 
   final Medicine? editing;
+  final MedicineDraft? draft;
   final File? photo;
+
+  /// A photo chosen earlier and not yet saved.
+  final String? pickedPhoto;
   final Future<void> Function(Medicine medicine, String? newPhoto) onSave;
   final Future<void> Function()? onDelete;
 
@@ -49,12 +61,17 @@ class _MedicineSheet extends StatefulWidget {
 }
 
 class _MedicineSheetState extends State<_MedicineSheet> {
-  late final _name = TextEditingController(text: widget.editing?.name);
-  late final _days = TextEditingController(
-    text: widget.editing?.days?.toString(),
+  late final _name = TextEditingController(
+    text: widget.editing?.name ?? widget.draft?.name,
   );
-  late final Set<DoseTime> _times = {...?widget.editing?.times};
-  late Food? _food = widget.editing?.food;
+  late final _days = TextEditingController(
+    text: (widget.editing?.days ?? widget.draft?.days)?.toString(),
+  );
+  late final Set<DoseTime> _times = {
+    ...?widget.editing?.times,
+    ...?widget.draft?.times,
+  };
+  late Food? _food = widget.editing?.food ?? widget.draft?.food;
   late bool _remind = widget.editing?.remind ?? true;
 
   /// Notifications are turned off for the app.
@@ -64,7 +81,7 @@ class _MedicineSheetState extends State<_MedicineSheet> {
   late File? _kept = widget.photo;
 
   /// A photo just taken or chosen.
-  String? _picked;
+  late String? _picked = widget.pickedPhoto;
   bool _checked = false;
   bool _busy = false;
   String? _failure;
@@ -351,7 +368,11 @@ class _MedicineSheetState extends State<_MedicineSheet> {
           Semantics(
             header: true,
             child: Text(
-              widget.editing == null ? 'Add medicine' : 'Edit medicine',
+              widget.editing != null
+                  ? 'Edit medicine'
+                  : widget.draft != null
+                  ? 'Check medicine'
+                  : 'Add medicine',
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
             ),
           ),
@@ -364,7 +385,7 @@ class _MedicineSheetState extends State<_MedicineSheet> {
             textInputAction: TextInputAction.done,
             onChanged: (_) => setState(() {}),
             decoration: const InputDecoration(
-              hintText: 'Paracetamol 500 mg',
+              hintText: 'Ex: Paracetamol 500 mg',
               counterText: '',
             ),
           ),
@@ -420,7 +441,7 @@ class _MedicineSheetState extends State<_MedicineSheet> {
             // The number pad has no key to close it.
             onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
             decoration: InputDecoration(
-              hintText: 'As the doctor advised',
+              hintText: 'Ex: 5',
               counterText: '',
               suffixText: 'days',
               helperText: switch (widget.editing) {

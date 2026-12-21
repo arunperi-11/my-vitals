@@ -161,7 +161,7 @@ class _ConditionsFieldState extends State<ConditionsField> {
           textInputAction: TextInputAction.done,
           onChanged: (_) => widget.onTyped(),
           onSubmitted: (_) => _addOther(),
-          decoration: const InputDecoration(hintText: 'Other condition'),
+          decoration: const InputDecoration(hintText: 'Ex: Thyroid'),
         ),
       ),
       const SizedBox(width: 12),

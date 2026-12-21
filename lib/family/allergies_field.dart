@@ -70,7 +70,7 @@ class AllergiesField extends StatelessWidget {
                 onChanged: (_) => onTyped(),
                 onSubmitted: (_) => _add(),
                 decoration: const InputDecoration(
-                  hintText: 'Type allergies',
+                  hintText: 'Ex: Peanuts, penicillin',
                   helperText: 'Separate with commas',
                   helperMaxLines: 3,
                   helperStyle: TextStyle(
