@@ -219,6 +219,41 @@ void main() {
     ]);
   });
 
+  List<TextPiece> fixture(String name) => [
+    for (final piece in jsonDecode(
+      File('test/fixtures/$name.json').readAsStringSync(),
+    ) as List)
+      TextPiece.fromJson(piece as Map<String, Object?>),
+  ];
+
+  String shown(MedicineDraft d) =>
+      '${d.name} | ${[for (final t in DoseTime.values)
+        if (d.times.contains(t)) t.name].join(',')}'
+      ' | ${d.food?.name} | ${d.days}${d.asNeeded ? ' | SOS' : ''}';
+
+  test('two more real prescriptions read in full', () {
+    expect(readPrescriptionPieces(fixture('fever_prescription')).map(shown), [
+      // "Use if fever" with 2 days: taken on set times for those days.
+      'Babygesic | morning,afternoon,night | after | 2',
+      'Meftal P | morning,afternoon,night | after | null | SOS',
+      'MUCOLOX-CET | morning,night | after | 5',
+      'Nasivion Paed | morning,afternoon,night | before | 3',
+      // A respule, "Thrice" read as "nrice" under a pen mark; no food said.
+      'DUOPRL LD | morning,afternoon,night | null | 5',
+    ]);
+    expect(
+      readPrescriptionPieces(fixture('swelling_prescription')).map(shown),
+      [
+        'Advent | morning,night | after | 4',
+        'Ibugesic Plus | morning,afternoon,night | after | 2',
+        // "1 sachets" is how much, not part of the name; before lunch.
+        'Esmozip JR | afternoon | before | 5',
+        'UD pro BC | morning,night | after | 5',
+        'Nasivion Paed | morning,afternoon,night | before | 3',
+      ],
+    );
+  });
+
   test('nothing is made up from text that is not a prescription', () {
     expect(readPrescription([]), isEmpty);
     expect(readPrescription(['Invoice 2231', 'Total 450.00']), isEmpty);

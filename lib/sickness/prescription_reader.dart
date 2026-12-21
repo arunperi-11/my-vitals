@@ -105,7 +105,8 @@ final _form = RegExp(
   r'^(?:(?:rx|℞)\s*[:.]?\s*)?(?:\d{1,2}\s*[.)\]:-]?\s*)?'
   r'(tabs?|tablets?|caps?|capsules?|syp|syr|syrup|susp|suspension|inj|'
   r'injection|drops?|gtts?|oint|ointment|cream|gel|lotion|inhaler|'
-  r'sachet|powder|neb|nebuli[sz]ation|spray|soln|solution)\b\.?\s*',
+  r'sachets?|powder|neb|nebuli[sz]ation|spray|soln|solution|respules?|'
+  r'nebules?|rotacaps?|puffs?)\b\.?\s*',
   caseSensitive: false,
 );
 
@@ -128,7 +129,9 @@ final _twice = RegExp(
   caseSensitive: false,
 );
 final _thrice = RegExp(
-  r'\b(tds|tid|t\.d\.s|qid|qds|thrice|three\s+times|four\s+times)\b',
+  r'\b(tds|tid|t\.d\.s|qid|qds|thrice|three\s+times|four\s+times|'
+  // "Thrice" with a pen mark over the T, read as "nrice".
+  r'[nt]?h?rice\s+a\s+day)\b',
   caseSensitive: false,
 );
 
@@ -140,7 +143,14 @@ final _hourly = RegExp(
 
 final _asNeeded = RegExp(
   r'\b(sos|prn|as\s+needed|when\s+needed|if\s+needed|if\s+required|'
-  r'when\s+required|use\s+if|if\s+fever|only\s+if)\b',
+  r'when\s+required)\b',
+  caseSensitive: false,
+);
+
+/// "Use if fever > 100F": when needed, unless a number of days is given,
+/// when it's taken on set times for those days.
+final _onlyIf = RegExp(
+  r'\b(use\s+if|if\s+fever|only\s+if)\b',
   caseSensitive: false,
 );
 
@@ -179,7 +189,9 @@ final _instructions = RegExp(
   '${_pattern.pattern}|${_hourly.pattern}|'
   r'\b(od|qd|bd|bid|tds|tid|qid|qds|hs|qhs|sos|once|twice|thrice|daily|'
   r'morning|afternoon|noon|night|bedtime|evening|after|before|empty|'
-  r'for|hourly|sos|prn)\b|(?<![A-Za-z])[x×*]\s*\d|\b\d{1,3}\s*(days?|weeks?|wks?|months?)\b|[(\[]',
+  r'for|hourly|sos|prn)\b|'
+  r'\b\d+\s*(sachets?|respules?|nebules?|puffs?|drops?|tabs?|tablets?|'
+  r'caps?|capsules?)\b|(?<![A-Za-z])[x×*]\s*\d|\b\d{1,3}\s*(days?|weeks?|wks?|months?)\b|[(\[]',
   caseSensitive: false,
 );
 
@@ -421,13 +433,15 @@ MedicineDraft? _draft(String named, String text) {
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
   if (!RegExp('[A-Za-z]{2}').hasMatch(name)) return null;
-  final asNeeded = _asNeeded.hasMatch(text);
+  final days = _daysIn(text);
+  final asNeeded =
+      _asNeeded.hasMatch(text) || (days == null && _onlyIf.hasMatch(text));
   return MedicineDraft(
     name: name.length > 80 ? name.substring(0, 80).trim() : name,
     times: _timesIn(text),
     food: _foodIn(text),
     // Taken when needed, it has no set number of days.
-    days: asNeeded ? null : _daysIn(text),
+    days: asNeeded ? null : days,
     asNeeded: asNeeded,
   );
 }

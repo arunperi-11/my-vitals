@@ -1,5 +1,13 @@
 # Changes
 
+## v1.10
+
+- A medicine marked "use if fever" that also gives a number of days is
+  added for those days, not left out as only when needed.
+- Respules, nebules and puffs are read as medicines, and "Thrice" still
+  counts when a pen mark over it makes it read as "nrice".
+- How much to take, such as "1 sachets", no longer ends up in the name.
+
 ## v1.9
 
 - Add medicine offers "From a prescription": pick a prescription from the
