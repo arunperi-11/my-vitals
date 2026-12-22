@@ -92,8 +92,26 @@ class _MemberFormScreenState extends State<MemberFormScreen> {
 
   String? get _nameError => _name.text.trim().isEmpty ? 'Enter a name' : null;
 
-  String? get _relationshipError =>
-      _relationship == null ? 'Choose a relationship' : null;
+  /// Another member who is already "Me", if there is one. Only one can be.
+  FamilyMember? get _otherMe {
+    for (final other in widget.store.members) {
+      if (other.relationship == Relationship.self &&
+          other.id != widget.member?.id) {
+        return other;
+      }
+    }
+    return null;
+  }
+
+  String? get _relationshipError => switch (_relationship) {
+    null => 'Choose a relationship',
+    // Saved as Me before this was checked, it may stay so.
+    Relationship.self
+        when _otherMe != null &&
+            widget.member?.relationship != Relationship.self =>
+      '${_otherMe!.name} is already Me. Choose another relationship.',
+    _ => null,
+  };
 
   /// Null when the question hasn't been answered. Includes what was typed
   /// without pressing Add.
@@ -385,18 +403,38 @@ class _MemberFormScreenState extends State<MemberFormScreen> {
     );
   }
 
-  Widget _buildRelationships() => Wrap(
-    spacing: 8,
-    runSpacing: 4,
-    children: [
-      for (final relationship in Relationship.values)
-        OptionChip(
-          label: relationship.label,
-          selected: _relationship == relationship,
-          onSelected: (_) => setState(() => _relationship = relationship),
+  Widget _buildRelationships() {
+    final otherMe = widget.member?.relationship == Relationship.self
+        ? null
+        : _otherMe;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final relationship in Relationship.values)
+              OptionChip(
+                label: relationship.label,
+                selected: _relationship == relationship,
+                onSelected: relationship == Relationship.self && otherMe != null
+                    ? null
+                    : (_) => setState(() => _relationship = relationship),
+              ),
+          ],
         ),
-    ],
-  );
+        if (otherMe != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              '${otherMe.name} is already Me.',
+              style: const TextStyle(fontSize: 13, color: AppColors.inkSoft),
+            ),
+          ),
+      ],
+    );
+  }
 
   Widget _buildBloodGroup() => DropdownMenu<BloodGroup?>(
     expandedInsets: EdgeInsets.zero,

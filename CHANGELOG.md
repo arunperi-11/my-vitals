@@ -1,5 +1,15 @@
 # Changes
 
+## v1.13
+
+- In the medicine schedule and the shared picture, medicines taken before
+  food are listed first at each time of day, then those after food.
+- Only one member can be Me. Once someone is, Me is greyed out for the
+  others, with who it is beneath.
+- Weight, height, temperature, blood pressure and blood sugar can be added
+  for an earlier date and time, not only now. Every list stays newest
+  first, and the latest is the one shown.
+
 ## v1.12
 
 - Weight and height move into Body & Vitals on Member details, with the

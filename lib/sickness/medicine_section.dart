@@ -199,9 +199,11 @@ class _MedicineSectionState extends State<MedicineSection> {
           )
         else ...[
           for (final time in DoseTime.values)
-            if (medicines
-                    .where((m) => m.times.contains(time) && !m.finishedBy(_now))
-                    .toList()
+            if (beforeFoodFirst(
+                  medicines.where(
+                    (m) => m.times.contains(time) && !m.finishedBy(_now),
+                  ),
+                )
                 case final taken when taken.isNotEmpty)
               _buildTime(time, taken),
           if (medicines.where((m) => m.finishedBy(_now)).toList()

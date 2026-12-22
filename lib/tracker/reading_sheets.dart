@@ -4,21 +4,24 @@ import 'package:material_ui/material_ui.dart';
 import '../family/form_parts.dart';
 import '../theme/app_colors.dart';
 import 'tracker.dart';
+import 'when_field.dart';
 
 /// Asks for a blood pressure: the top and bottom numbers, and the pulse if
 /// the machine showed it.
 Future<void> showPressureSheet(
   BuildContext context,
   PressureUnit _,
-  Future<void> Function(TrackerEntry<PressureUnit> entry) onSave,
-) => _show(context, _PressureSheet(onSave: onSave));
+  Future<void> Function(TrackerEntry<PressureUnit> entry) onSave, {
+  DateTime? bornOn,
+}) => _show(context, _PressureSheet(onSave: onSave, bornOn: bornOn));
 
 /// Asks for a blood sugar and when it was taken.
 Future<void> showGlucoseSheet(
   BuildContext context,
   GlucoseUnit unit,
-  Future<void> Function(TrackerEntry<GlucoseUnit> entry) onSave,
-) => _show(context, _GlucoseSheet(unit: unit, onSave: onSave));
+  Future<void> Function(TrackerEntry<GlucoseUnit> entry) onSave, {
+  DateTime? bornOn,
+}) => _show(context, _GlucoseSheet(unit: unit, onSave: onSave, bornOn: bornOn));
 
 Future<void> _show(BuildContext context, Widget sheet) =>
     showModalBottomSheet<void>(
@@ -71,9 +74,20 @@ Widget _numberField({
   ),
 );
 
-/// The parts every reading sheet shares: the title, saving, and a failure.
-abstract class _SheetState<T extends StatefulWidget> extends State<T> {
+/// A sheet asking for a reading taken by someone born on [bornOn].
+abstract class _ReadingSheet extends StatefulWidget {
+  const _ReadingSheet({this.bornOn});
+
+  final DateTime? bornOn;
+}
+
+/// The parts every reading sheet shares: the title, when it was taken,
+/// saving, and a failure.
+abstract class _SheetState<T extends _ReadingSheet> extends State<T> {
   bool checked = false;
+
+  /// When it was taken. Null for now.
+  DateTime? at;
   bool _busy = false;
   bool _failed = false;
 
@@ -92,7 +106,7 @@ abstract class _SheetState<T extends StatefulWidget> extends State<T> {
       checked = true;
       _failed = false;
     });
-    if (error != null) return;
+    if (error != null || whenProblem(at) != null) return;
     setState(() => _busy = true);
     try {
       await saveEntry();
@@ -129,13 +143,21 @@ abstract class _SheetState<T extends StatefulWidget> extends State<T> {
             style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
           ),
         ),
-        const SizedBox(height: 4),
-        const Text(
-          'Saved with the current date and time.',
-          style: TextStyle(fontSize: 14, color: AppColors.inkSoft),
-        ),
         ...fields(),
         if (checked && error != null) ErrorText(error!),
+        WhenField(
+          at: at,
+          onTap: () async {
+            final picked = await pickWhen(
+              context,
+              initial: at,
+              bornOn: widget.bornOn,
+            );
+            if (picked != null && mounted) setState(() => at = picked);
+          },
+        ),
+        if (whenProblem(at) case final problem? when checked)
+          ErrorText(problem),
         if (_failed) const ErrorText("Couldn't save. Please try again."),
         const SizedBox(height: 20),
         FilledButton(
@@ -148,8 +170,8 @@ abstract class _SheetState<T extends StatefulWidget> extends State<T> {
   );
 }
 
-class _PressureSheet extends StatefulWidget {
-  const _PressureSheet({required this.onSave});
+class _PressureSheet extends _ReadingSheet {
+  const _PressureSheet({required this.onSave, super.bornOn});
 
   final Future<void> Function(TrackerEntry<PressureUnit> entry) onSave;
 
@@ -192,7 +214,7 @@ class _PressureSheetState extends _SheetState<_PressureSheet> {
   @override
   Future<void> saveEntry() => widget.onSave(
     TrackerEntry(
-      at: DateTime.now(),
+      at: at ?? DateTime.now(),
       value: _read(_high)!.toDouble(),
       low: _read(_low)!.toDouble(),
       pulse: _read(_pulse),
@@ -247,8 +269,8 @@ class _PressureSheetState extends _SheetState<_PressureSheet> {
   ];
 }
 
-class _GlucoseSheet extends StatefulWidget {
-  const _GlucoseSheet({required this.unit, required this.onSave});
+class _GlucoseSheet extends _ReadingSheet {
+  const _GlucoseSheet({required this.unit, required this.onSave, super.bornOn});
 
   final GlucoseUnit unit;
   final Future<void> Function(TrackerEntry<GlucoseUnit> entry) onSave;
@@ -288,7 +310,7 @@ class _GlucoseSheetState extends _SheetState<_GlucoseSheet> {
   @override
   Future<void> saveEntry() => widget.onSave(
     TrackerEntry(
-      at: DateTime.now(),
+      at: at ?? DateTime.now(),
       value: _typed!,
       unit: _unit,
       tag: _timing!.name,

@@ -37,6 +37,12 @@ String clockLabel(({int hour, int minute}) at) {
   return '$hour:$minute ${at.hour < 12 ? 'AM' : 'PM'}';
 }
 
+/// Those taken before food first, as they're taken first; otherwise in the
+/// order they were added.
+List<Medicine> beforeFoodFirst(Iterable<Medicine> medicines) => [
+  for (final food in Food.values) ...medicines.where((m) => m.food == food),
+];
+
 /// A medicine taken for a sickness.
 class Medicine {
   const Medicine({

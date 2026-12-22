@@ -122,12 +122,18 @@ class _TrackerSectionState<U extends Enum> extends State<TrackerSection<U>> {
     final unit = entries.isEmpty ? _tracker.units.first : entries.last.unit;
     Future<void> save(TrackerEntry<U> entry) => _replace([...entries, entry]);
     return switch (_tracker.addEntry) {
-      final addEntry? => addEntry(context, unit, save),
+      final addEntry? => addEntry(
+        context,
+        unit,
+        save,
+        bornOn: widget.member.dateOfBirth,
+      ),
       null => showAddEntrySheet(
         context,
         tracker: _tracker,
         unit: unit,
         onSave: save,
+        bornOn: widget.member.dateOfBirth,
       ),
     };
   }

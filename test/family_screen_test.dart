@@ -30,6 +30,7 @@ import 'package:my_vitals/sickness/sickness_details_screen.dart';
 import 'package:my_vitals/sickness/voice.dart';
 import 'package:my_vitals/theme/app_background.dart';
 import 'package:my_vitals/theme/app_theme.dart';
+import 'package:my_vitals/tracker/when_field.dart';
 import 'package:my_vitals/tracker/tracker.dart';
 import 'package:my_vitals/tracker/tracker_chart.dart';
 import 'package:path/path.dart' as p;
@@ -2361,6 +2362,119 @@ void main() {
     expect(find.text('Underweight'), findsNothing);
     expect(find.textContaining('read on a growth chart'), findsOneWidget);
     expect(find.textContaining('Ideal weight'), findsNothing);
+  });
+
+  testWidgets('medicines before food come first at each time', (tester) async {
+    final storage = FakeStorage([sam])
+      ..sicknesses['1'] = [
+        sick('a', ['Cough'], DateTime(2026, 1, 5)),
+      ];
+    final now = DateTime.now();
+    storage.medicines['a'] = [
+      Medicine(
+        id: 'm1',
+        name: 'Syrup',
+        times: const [DoseTime.morning],
+        food: Food.after,
+        addedAt: now,
+      ),
+      Medicine(
+        id: 'm2',
+        name: 'Tablet',
+        times: const [DoseTime.morning],
+        food: Food.before,
+        addedAt: now,
+      ),
+    ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Sam'));
+    await tap(tester, find.text('Cough'));
+    // Added second, but taken first.
+    expect(
+      tester.getTopLeft(find.text('Tablet')).dy,
+      lessThan(tester.getTopLeft(find.text('Syrup')).dy),
+    );
+  });
+
+  testWidgets('only one profile can be Me', (tester) async {
+    final storage = FakeStorage([
+      const FamilyMember(name: 'Arun', relationship: Relationship.self),
+    ]);
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Add a member').first);
+    expect(find.text('Arun is already Me.'), findsOneWidget);
+    await tap(tester, find.text('Me'));
+    await type(tester, find.byType(TextField).first, 'Pat');
+    await tap(tester, find.text('Save'));
+    expect(find.text('Choose a relationship'), findsOneWidget);
+    expect(storage.saved, hasLength(1));
+    await tap(tester, find.text('Spouse'));
+    await tap(tester, find.text('Save'));
+    expect(storage.saved, hasLength(2));
+
+    // Arun can still be edited as Me.
+    await tap(tester, find.byTooltip('Edit Arun'));
+    expect(find.textContaining('is already Me'), findsNothing);
+    await tap(tester, find.text('Save'));
+    expect(
+      storage.saved.where((m) => m.relationship == Relationship.self),
+      hasLength(1),
+    );
+  });
+
+  testWidgets(
+    'a reading can be added for an earlier date, newest shown first',
+    (tester) async {
+      final storage = FakeStorage([sam]);
+      final now = DateTime.now();
+      storage.weights['1'] = [
+        TrackerEntry<WeightUnit>(
+          at: now.subtract(const Duration(hours: 1)),
+          value: 70,
+          unit: WeightUnit.kg,
+        ),
+      ];
+      await pumpScreen(tester, storage);
+      await tap(tester, find.text('Sam'));
+      await openBodyVitals(tester);
+      await tap(tester, find.byTooltip('Add weight'));
+      expect(find.text('Now'), findsOneWidget);
+      await type(tester, inputOf('weight'), '64');
+      // A year back.
+      await tap(tester, find.byKey(const ValueKey('reading-when')));
+      await tester.drag(
+        find.byKey(const ValueKey('year-wheel')),
+        const Offset(0, 44),
+      );
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('OK'));
+      await tap(tester, find.text('OK'));
+      expect(find.text('Now'), findsNothing);
+      await tap(tester, find.text('Save'));
+
+      final saved = storage.weights['1']!;
+      expect(saved.map((entry) => entry.value), [64.0, 70.0]);
+      expect(saved.first.at.year, now.year - 1);
+      // The latest is still shown, and the list is newest first.
+      expect(tester.widget<Text>(shownWeight).data, '70 kg');
+      await tap(tester, shownWeight);
+      expect(
+        tester.getTopLeft(find.text('70 kg').last).dy,
+        lessThan(tester.getTopLeft(find.text('64 kg')).dy),
+      );
+    },
+  );
+
+  test('a reading taken later than now is refused', () {
+    expect(whenProblem(null), isNull);
+    expect(
+      whenProblem(DateTime.now().subtract(const Duration(minutes: 1))),
+      isNull,
+    );
+    expect(
+      whenProblem(DateTime.now().add(const Duration(hours: 1))),
+      "The time can't be in the future.",
+    );
   });
 
   test('medicine reminder times', () {

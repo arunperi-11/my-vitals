@@ -261,7 +261,9 @@ class ScheduleCard extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               for (final time in DoseTime.values)
-                if (medicines.where((m) => m.times.contains(time)).toList()
+                if (beforeFoodFirst(
+                      medicines.where((m) => m.times.contains(time)),
+                    )
                     case final taken when taken.isNotEmpty)
                   _buildTime(context, time, taken),
               const SizedBox(height: 4),

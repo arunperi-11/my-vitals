@@ -122,8 +122,9 @@ class Tracker<U extends Enum> {
 typedef AddEntry<U extends Enum> = Future<void> Function(
   BuildContext context,
   U unit,
-  Future<void> Function(TrackerEntry<U> entry) onSave,
-);
+  Future<void> Function(TrackerEntry<U> entry) onSave, {
+  DateTime? bornOn,
+});
 
 final weightTracker = Tracker<WeightUnit>(
   title: 'Weight Tracker',
