@@ -149,7 +149,7 @@ class _MedicineSheetState extends State<_MedicineSheet> {
       if (mounted) {
         setState(
           () => _failure = error.code.startsWith('camera_access')
-              ? 'To take photos, allow the camera for My Vitals in Settings.'
+              ? 'To take photos, allow the camera for SwasthyaOne in Settings.'
               : "Couldn't get the photo. Please try again.",
         );
       }
@@ -501,7 +501,7 @@ class _MedicineSheetState extends State<_MedicineSheet> {
           ),
           if (_denied)
             const ErrorText(
-              'Notifications are off for My Vitals. Turn them on in Settings '
+              'Notifications are off for SwasthyaOne. Turn them on in Settings '
               'to get reminders, or turn off Remind me.',
             ),
           if (_failure case final failure?) ErrorText(failure),

@@ -185,7 +185,7 @@ class _SplashScreenState extends State<SplashScreen>
                   Align(
                     alignment: const Alignment(0, -0.12),
                     child: Semantics(
-                      label: 'My Vitals by Arun Peri',
+                      label: 'SwasthyaOne. One family, one health record, one place.',
                       image: true,
                       child: SizedBox(
                         width: logoWidth,
@@ -264,13 +264,13 @@ class _SplashScreenState extends State<SplashScreen>
               0.10 * math.sin(math.pi * _tapBeat.value);
           final crossIn = _stage(0.45, 0.75, Curves.easeOutBack);
           return SizedBox(
-            width: 1024,
-            height: 904,
+            width: 1202,
+            height: 850,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
                 Positioned(
-                  left: 174,
+                  left: 255,
                   top: 0,
                   child: Transform(
                     alignment: Alignment.center,
@@ -287,15 +287,15 @@ class _SplashScreenState extends State<SplashScreen>
                           offset: tilt * 23,
                           child: Transform.scale(
                             scale: crossIn,
-                            child: _layer(_cross, 656, 526),
+                            child: _layer(_cross, 733, 539),
                           ),
                         ),
                       ],
                     ),
                   ),
                 ),
-                _rise(_name, 0, 582, 1024, 232, _stage(0.55, 0.85)),
-                _rise(_byline, 0, 818, 1024, 86, _stage(0.7, 1)),
+                _rise(_name, 46, 534, 1152, 244, _stage(0.55, 0.85)),
+                _rise(_byline, 0, 802, 1202, 48, _stage(0.7, 1)),
               ],
             ),
           );
@@ -319,7 +319,7 @@ class _SplashScreenState extends State<SplashScreen>
 
   /// Draws the heart ribbon around, starting at the small gap on its right.
   Widget _sweep(double t) {
-    final heart = _layer(_heart, 656, 526);
+    final heart = _layer(_heart, 733, 539);
     if (t >= 1) return heart;
     if (t <= 0) return Opacity(opacity: 0, child: heart);
     const softness = 0.04;

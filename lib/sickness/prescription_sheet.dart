@@ -143,7 +143,7 @@ class _PrescriptionSheetState extends State<_PrescriptionSheet> {
           setState(() {
             _busy = false;
             _failure =
-                'Notifications are off for My Vitals. Turn them on in '
+                'Notifications are off for SwasthyaOne. Turn them on in '
                 'Settings to get reminders, or tap each medicine and turn '
                 'off Remind me.';
           });

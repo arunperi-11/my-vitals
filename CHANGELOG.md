@@ -1,5 +1,11 @@
 # Changes
 
+## v1.14
+
+- The app is now SwasthyaOne: "One family, one health record, one place."
+  The name, the app icon, the splash screen and the logo at the top of
+  the home screen are new. Everything saved stays as it was.
+
 ## v1.13
 
 - In the medicine schedule and the shared picture, medicines taken before

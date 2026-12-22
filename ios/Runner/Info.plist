@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>My Vitals</string>
+	<string>SwasthyaOne</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -15,7 +15,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>my_vitals</string>
+	<string>SwasthyaOne</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -27,11 +27,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>My Vitals uses the camera to take photos of a sickness, such as reports and prescriptions. They stay on this device.</string>
+	<string>SwasthyaOne uses the camera to take photos of a sickness, such as reports and prescriptions. They stay on this device.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>My Vitals uses the microphone to record voice messages about a sickness. They stay on this device.</string>
+	<string>SwasthyaOne uses the microphone to record voice messages about a sickness. They stay on this device.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>My Vitals adds the photos you choose to a sickness. They stay on this device.</string>
+	<string>SwasthyaOne adds the photos you choose to a sickness. They stay on this device.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

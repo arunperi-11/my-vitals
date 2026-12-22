@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:my_vitals/family/past_date_picker.dart';
+import 'package:swasthya_one/family/past_date_picker.dart';
 
 void main() {
   test('only real, past dates are accepted', () {

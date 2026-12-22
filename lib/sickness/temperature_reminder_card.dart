@@ -337,7 +337,7 @@ class _ReminderSheetState extends State<_ReminderSheet> {
         ),
         if (_denied)
           const ErrorText(
-            'Notifications are off for My Vitals. Turn them on in Settings '
+            'Notifications are off for SwasthyaOne. Turn them on in Settings '
             'to get reminders.',
           ),
         const SizedBox(height: 20),

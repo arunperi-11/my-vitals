@@ -131,10 +131,10 @@ class _Header extends StatelessWidget {
     return Row(
       children: [
         Semantics(
-          label: 'My Vitals',
+          label: 'SwasthyaOne',
           image: true,
           child: const SizedBox(
-            width: 56,
+            width: 61,
             height: 45,
             child: Stack(
               children: [

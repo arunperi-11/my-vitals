@@ -141,7 +141,7 @@ class _RecordVoiceSheetState extends State<_RecordVoiceSheet> {
   Widget build(BuildContext context) {
     final problem = switch (_stage) {
       _Stage.denied =>
-        'To record a voice message, allow the microphone for My Vitals in '
+        'To record a voice message, allow the microphone for SwasthyaOne in '
             'Settings.',
       _Stage.failed => "Couldn't start recording. Please try again.",
       _ => null,

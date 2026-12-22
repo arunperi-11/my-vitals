@@ -14,12 +14,19 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final storage = MemberFolders(getApplicationDocumentsDirectory);
   runApp(
-    MyVitalsApp(storage: storage, prepare: () => moveOutOfOldDatabase(storage)),
+    SwasthyaOneApp(
+      storage: storage,
+      prepare: () => moveOutOfOldDatabase(storage),
+    ),
   );
 }
 
-class MyVitalsApp extends StatefulWidget {
-  const MyVitalsApp({super.key, required this.storage, required this.prepare});
+class SwasthyaOneApp extends StatefulWidget {
+  const SwasthyaOneApp({
+    super.key,
+    required this.storage,
+    required this.prepare,
+  });
 
   final FamilyStorage storage;
 
@@ -27,10 +34,10 @@ class MyVitalsApp extends StatefulWidget {
   final Future<void> Function() prepare;
 
   @override
-  State<MyVitalsApp> createState() => _MyVitalsAppState();
+  State<SwasthyaOneApp> createState() => _SwasthyaOneAppState();
 }
 
-class _MyVitalsAppState extends State<MyVitalsApp> {
+class _SwasthyaOneAppState extends State<SwasthyaOneApp> {
   late final _family = FamilyStore(widget.storage);
   bool _ready = false;
 
@@ -52,7 +59,7 @@ class _MyVitalsAppState extends State<MyVitalsApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'My Vitals',
+      title: 'SwasthyaOne',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       home: ColoredBox(

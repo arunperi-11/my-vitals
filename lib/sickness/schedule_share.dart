@@ -268,7 +268,7 @@ class ScheduleCard extends StatelessWidget {
                   _buildTime(context, time, taken),
               const SizedBox(height: 4),
               const Text(
-                'Made with My Vitals',
+                'Made with SwasthyaOne',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12, color: AppColors.inkSoft),
               ),

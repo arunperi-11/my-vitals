@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:my_vitals/splash/splash_screen.dart';
+import 'package:swasthya_one/splash/splash_screen.dart';
 
 void main() {
   late int finished;

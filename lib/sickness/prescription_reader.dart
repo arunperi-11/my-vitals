@@ -54,7 +54,7 @@ abstract class TextReader {
 /// Apple's on-device text recognition, which also reads handwriting.
 /// Nothing leaves the phone.
 class VisionTextReader implements TextReader {
-  static const _channel = MethodChannel('my_vitals/text_reader');
+  static const _channel = MethodChannel('swasthya_one/text_reader');
 
   @override
   Future<List<TextPiece>> read(String path) async => [

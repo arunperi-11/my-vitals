@@ -153,7 +153,7 @@ class _SicknessDetailsScreenState extends State<SicknessDetailsScreen>
           : await picker.pickMultiImage(requestFullMetadata: false);
     } on PlatformException catch (error, stack) {
       if (error.code.startsWith('camera_access')) {
-        _say('To take photos, allow the camera for My Vitals in Settings.');
+        _say('To take photos, allow the camera for SwasthyaOne in Settings.');
       } else {
         _report(error, stack, "Couldn't get the photo. Please try again.");
       }

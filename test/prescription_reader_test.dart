@@ -3,8 +3,8 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:my_vitals/sickness/medicine.dart';
-import 'package:my_vitals/sickness/prescription_reader.dart';
+import 'package:swasthya_one/sickness/medicine.dart';
+import 'package:swasthya_one/sickness/prescription_reader.dart';
 
 void main() {
   const morning = DoseTime.morning;

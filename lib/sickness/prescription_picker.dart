@@ -195,7 +195,7 @@ class _PrescriptionPickerState extends State<PrescriptionPicker> {
         if (mounted) {
           setState(
             () => _failure =
-                'To take photos, allow the camera for My Vitals in Settings.',
+                'To take photos, allow the camera for SwasthyaOne in Settings.',
           );
         }
       } else {

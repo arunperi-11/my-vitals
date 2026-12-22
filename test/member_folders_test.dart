@@ -2,17 +2,17 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:my_vitals/data/member_folders.dart';
-import 'package:my_vitals/data/old_database.dart';
-import 'package:my_vitals/family/family_member.dart';
-import 'package:my_vitals/family/family_store.dart';
-import 'package:my_vitals/sickness/known_symptoms.dart';
-import 'package:my_vitals/sickness/medicine.dart';
-import 'package:my_vitals/sickness/note.dart';
-import 'package:my_vitals/sickness/photo_category.dart';
-import 'package:my_vitals/sickness/reminders.dart';
-import 'package:my_vitals/sickness/sickness.dart';
-import 'package:my_vitals/tracker/tracker.dart';
+import 'package:swasthya_one/data/member_folders.dart';
+import 'package:swasthya_one/data/old_database.dart';
+import 'package:swasthya_one/family/family_member.dart';
+import 'package:swasthya_one/family/family_store.dart';
+import 'package:swasthya_one/sickness/known_symptoms.dart';
+import 'package:swasthya_one/sickness/medicine.dart';
+import 'package:swasthya_one/sickness/note.dart';
+import 'package:swasthya_one/sickness/photo_category.dart';
+import 'package:swasthya_one/sickness/reminders.dart';
+import 'package:swasthya_one/sickness/sickness.dart';
+import 'package:swasthya_one/tracker/tracker.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -23,7 +23,7 @@ void main() {
       [for (final entry in root.listSync()) p.basename(entry.path)]..sort();
 
   setUp(() async {
-    root = await Directory.systemTemp.createTemp('my_vitals_test');
+    root = await Directory.systemTemp.createTemp('swasthya_one_test');
   });
   tearDown(() => root.delete(recursive: true));
 

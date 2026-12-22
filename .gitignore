@@ -49,3 +49,6 @@ app.*.map.json
 
 # Real prescriptions for testing. They hold personal details: never commit.
 References/
+
+# The old logo, kept on this computer only: the app was renamed SwasthyaOne.
+/My Vitals Health App Logo.png

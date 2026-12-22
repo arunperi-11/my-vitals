@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:my_vitals/family/family_member.dart';
-import 'package:my_vitals/tracker/body_measures.dart';
-import 'package:my_vitals/tracker/tracker.dart';
+import 'package:swasthya_one/family/family_member.dart';
+import 'package:swasthya_one/tracker/body_measures.dart';
+import 'package:swasthya_one/tracker/tracker.dart';
 
 void main() {
   final on = DateTime(2026, 12, 22);

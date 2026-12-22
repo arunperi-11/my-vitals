@@ -26,7 +26,7 @@ import Vision
 /// reads handwriting. Nothing leaves the phone.
 enum TextReader {
   static func register(with messenger: FlutterBinaryMessenger) {
-    let channel = FlutterMethodChannel(name: "my_vitals/text_reader", binaryMessenger: messenger)
+    let channel = FlutterMethodChannel(name: "swasthya_one/text_reader", binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in
       guard call.method == "read", let path = call.arguments as? String else {
         result(FlutterMethodNotImplemented)
