@@ -14,6 +14,7 @@ class TrackerEntry<U extends Enum> {
     this.low,
     this.pulse,
     this.tag,
+    this.dateOnly = false,
   });
 
   final DateTime at;
@@ -32,6 +33,9 @@ class TrackerEntry<U extends Enum> {
   /// When a blood sugar was taken: the name of a [MealTiming].
   final String? tag;
 
+  /// Added for an earlier day, with no time of day. [at] is then midday.
+  final bool dateOnly;
+
   Map<String, Object?> toJson() => {
     'at': at.toUtc().toIso8601String(),
     'value': value,
@@ -39,6 +43,7 @@ class TrackerEntry<U extends Enum> {
     'low': ?low,
     'pulse': ?pulse,
     'tag': ?tag,
+    if (dateOnly) 'dateOnly': true,
   };
 
   /// Throws when [json] isn't a saved entry in one of [units].
@@ -50,6 +55,7 @@ class TrackerEntry<U extends Enum> {
         low: (json['low'] as num?)?.toDouble(),
         pulse: json['pulse'] as int?,
         tag: json['tag'] as String?,
+        dateOnly: json['dateOnly'] as bool? ?? false,
       );
 }
 

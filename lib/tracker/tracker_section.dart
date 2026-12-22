@@ -101,7 +101,7 @@ class _TrackerSectionState<U extends Enum> extends State<TrackerSection<U>> {
       context,
       title: 'Delete ${_tracker.noun}?',
       message:
-          'This permanently deletes the entry from ${_when(entry.at)}. '
+          'This permanently deletes the entry from ${_whenOf(entry)}. '
           "It can't be undone.",
       action: 'Delete',
     );
@@ -159,9 +159,13 @@ class _TrackerSectionState<U extends Enum> extends State<TrackerSection<U>> {
   String? _ageOn(DateTime at) =>
       _tracker.showsAge ? widget.member.exactAgeOn(at) : null;
 
+  /// The date, and the time when it's known.
+  String _whenOf(TrackerEntry<U> entry) =>
+      entry.dateOnly ? _date(entry.at) : _when(entry.at);
+
   String _details(TrackerEntry<U> entry) => [
     ..._tracker.notesOf(entry),
-    _when(entry.at),
+    _whenOf(entry),
     if (_ageOn(entry.at) case final age?) 'Age $age',
   ].join(' · ');
 
@@ -293,7 +297,7 @@ class _TrackerSectionState<U extends Enum> extends State<TrackerSection<U>> {
     final last = entries.last;
     final sameDay = _date(first.at) == _date(last.at);
     String end(TrackerEntry<U> entry) => [
-      sameDay ? _time(entry.at) : _date(entry.at),
+      sameDay && !entry.dateOnly ? _time(entry.at) : _date(entry.at),
       if (_ageOn(entry.at) case final age?) 'Age $age',
     ].join('\n');
     final name =
@@ -374,7 +378,7 @@ class _TrackerSectionState<U extends Enum> extends State<TrackerSection<U>> {
         ),
         IconButton(
           onPressed: () => _delete(entry),
-          tooltip: 'Delete ${_format(entry)} from ${_when(entry.at)}',
+          tooltip: 'Delete ${_format(entry)} from ${_whenOf(entry)}',
           icon: const Icon(
             Icons.delete_outline_rounded,
             size: 20,

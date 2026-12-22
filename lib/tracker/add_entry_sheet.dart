@@ -52,7 +52,7 @@ class _AddEntrySheetState<U extends Enum> extends State<_AddEntrySheet<U>> {
   bool _failed = false;
 
   /// Null for now.
-  DateTime? _at;
+  DateTime? _day;
 
   @override
   void dispose() {
@@ -69,12 +69,13 @@ class _AddEntrySheetState<U extends Enum> extends State<_AddEntrySheet<U>> {
       _checked = true;
       _failed = false;
     });
-    if (_error != null || whenProblem(_at) != null) return;
+    if (_error != null) return;
     setState(() => _busy = true);
     try {
       await widget.onSave(
         TrackerEntry(
-          at: _at ?? DateTime.now(),
+          at: readingTime(_day).at,
+          dateOnly: readingTime(_day).dateOnly,
           value: _editor.value!,
           unit: _editor.unit,
         ),
@@ -125,18 +126,16 @@ class _AddEntrySheetState<U extends Enum> extends State<_AddEntrySheet<U>> {
           error: _checked ? _error : null,
         ),
         WhenField(
-          at: _at,
+          day: _day,
           onTap: () async {
-            final at = await pickWhen(
+            final picked = await pickDay(
               context,
-              initial: _at,
+              initial: _day,
               bornOn: widget.bornOn,
             );
-            if (at != null && mounted) setState(() => _at = at);
+            if (picked != null && mounted) setState(() => _day = picked.day);
           },
         ),
-        if (whenProblem(_at) case final problem? when _checked)
-          ErrorText(problem),
         if (_failed) const ErrorText("Couldn't save. Please try again."),
         const SizedBox(height: 20),
         FilledButton(

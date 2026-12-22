@@ -4,29 +4,27 @@ import '../family/form_parts.dart';
 import '../family/past_date_picker.dart';
 import '../theme/app_colors.dart';
 
-/// When a reading was taken: now, or an earlier date and time picked with
-/// [pickWhen].
+/// Which day a reading was taken: today, now, or an earlier day picked with
+/// [pickDay].
 class WhenField extends StatelessWidget {
-  const WhenField({super.key, required this.at, required this.onTap});
+  const WhenField({super.key, required this.day, required this.onTap});
 
   /// Null for now.
-  final DateTime? at;
+  final DateTime? day;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final at = this.at;
-    final text = at == null
-        ? 'Now'
-        : '${MaterialLocalizations.of(context).formatShortDate(at)}, '
-              '${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(at), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context))}';
+    final day = this.day;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const FieldLabel('When'),
         TapField(
           key: const ValueKey('reading-when'),
-          text: text,
+          text: day == null
+              ? 'Now'
+              : MaterialLocalizations.of(context).formatMediumDate(day),
           isEmpty: false,
           icon: Icons.calendar_today_rounded,
           onTap: onTap,
@@ -34,7 +32,7 @@ class WhenField extends StatelessWidget {
         const Padding(
           padding: EdgeInsets.only(top: 6),
           child: Text(
-            'Tap to add one taken earlier.',
+            'Tap to add one from an earlier day.',
             style: TextStyle(fontSize: 13, color: AppColors.inkSoft),
           ),
         ),
@@ -43,32 +41,26 @@ class WhenField extends StatelessWidget {
   }
 }
 
-/// Asks for a date, then a time, not before [bornOn]. Null when either is
-/// cancelled. A time later today is checked by [whenProblem].
-Future<DateTime?> pickWhen(
+/// Asks for a day up to today, not before [bornOn]. Today means now, so it
+/// gives null, as does cancelling; otherwise the day picked.
+Future<({DateTime? day})?> pickDay(
   BuildContext context, {
   DateTime? initial,
   DateTime? bornOn,
 }) async {
   FocusScope.of(context).unfocus();
-  final start = initial ?? DateTime.now();
-  final day = await showPastDatePicker(
+  final picked = await showPastDatePicker(
     context,
     title: 'Date taken',
-    initial: start,
+    initial: initial ?? DateTime.now(),
     bornOn: bornOn,
   );
-  if (day == null || !context.mounted) return null;
-  final time = await showTimePicker(
-    context: context,
-    initialTime: TimeOfDay.fromDateTime(start),
-    helpText: 'Time taken',
-  );
-  if (time == null) return null;
-  return DateTime(day.year, day.month, day.day, time.hour, time.minute);
+  if (picked == null) return null;
+  return (day: DateUtils.isSameDay(picked, DateTime.now()) ? null : picked);
 }
 
-/// Said when [at] is later than now.
-String? whenProblem(DateTime? at) => at != null && at.isAfter(DateTime.now())
-    ? "The time can't be in the future."
-    : null;
+/// When a reading on [day] is saved: now when there's no day, otherwise
+/// midday of the day, with only the date known.
+({DateTime at, bool dateOnly}) readingTime(DateTime? day) => day == null
+    ? (at: DateTime.now(), dateOnly: false)
+    : (at: DateTime(day.year, day.month, day.day, 12), dateOnly: true);

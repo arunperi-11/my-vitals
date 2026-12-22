@@ -1,5 +1,12 @@
 # Changes
 
+## v1.15
+
+- A reading for an earlier day asks only for the date, not the time, and
+  is listed with its date alone. Today still means now.
+- The heartbeat line on Your family has beats of different sizes, each
+  followed by a gentle bump, like a real trace.
+
 ## v1.14
 
 - The app is now SwasthyaOne: "One family, one health record, one place."

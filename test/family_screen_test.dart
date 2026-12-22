@@ -2447,14 +2447,19 @@ void main() {
         const Offset(0, 44),
       );
       await tester.pumpAndSettle();
-      await tap(tester, find.text('OK'));
+      // Only the date is asked.
       await tap(tester, find.text('OK'));
       expect(find.text('Now'), findsNothing);
+      final lastYear = DateTime(now.year - 1, now.month, now.day, 12);
+      final dates = MaterialLocalizations.of(tester.element(find.text('Save')));
+      expect(find.text(dates.formatMediumDate(lastYear)), findsOneWidget);
       await tap(tester, find.text('Save'));
 
       final saved = storage.weights['1']!;
       expect(saved.map((entry) => entry.value), [64.0, 70.0]);
-      expect(saved.first.at.year, now.year - 1);
+      expect(saved.first.at, lastYear);
+      expect(saved.first.dateOnly, isTrue);
+      expect(saved.last.dateOnly, isFalse);
       // The latest is still shown, and the list is newest first.
       expect(tester.widget<Text>(shownWeight).data, '70 kg');
       await tap(tester, shownWeight);
@@ -2462,18 +2467,38 @@ void main() {
         tester.getTopLeft(find.text('70 kg').last).dy,
         lessThan(tester.getTopLeft(find.text('64 kg')).dy),
       );
+      // Shown with its date alone.
+      expect(find.text(dates.formatShortDate(lastYear)), findsWidgets);
+      expect(
+        find.textContaining('${dates.formatShortDate(lastYear)},'),
+        findsNothing,
+      );
     },
   );
 
-  test('a reading taken later than now is refused', () {
-    expect(whenProblem(null), isNull);
-    expect(
-      whenProblem(DateTime.now().subtract(const Duration(minutes: 1))),
-      isNull,
+  test('a reading for an earlier day keeps only its date', () {
+    final now = readingTime(null);
+    expect(now.dateOnly, isFalse);
+    expect(DateTime.now().difference(now.at).inSeconds, lessThan(2));
+    final earlier = readingTime(DateTime(2026, 3, 4));
+    expect(earlier, (at: DateTime(2026, 3, 4, 12), dateOnly: true));
+    final entry = TrackerEntry(
+      at: earlier.at,
+      dateOnly: true,
+      value: 60,
+      unit: WeightUnit.kg,
     );
     expect(
-      whenProblem(DateTime.now().add(const Duration(hours: 1))),
-      "The time can't be in the future.",
+      TrackerEntry.fromJson(entry.toJson(), WeightUnit.values).dateOnly,
+      isTrue,
+    );
+    expect(
+      TrackerEntry.fromJson({
+        'at': '2026-03-04T06:00:00.000Z',
+        'value': 60,
+        'unit': 'kg',
+      }, WeightUnit.values).dateOnly,
+      isFalse,
     );
   });
 

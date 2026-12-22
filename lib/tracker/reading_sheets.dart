@@ -86,8 +86,8 @@ abstract class _ReadingSheet extends StatefulWidget {
 abstract class _SheetState<T extends _ReadingSheet> extends State<T> {
   bool checked = false;
 
-  /// When it was taken. Null for now.
-  DateTime? at;
+  /// The earlier day it was taken on. Null for now.
+  DateTime? day;
   bool _busy = false;
   bool _failed = false;
 
@@ -106,7 +106,7 @@ abstract class _SheetState<T extends _ReadingSheet> extends State<T> {
       checked = true;
       _failed = false;
     });
-    if (error != null || whenProblem(at) != null) return;
+    if (error != null) return;
     setState(() => _busy = true);
     try {
       await saveEntry();
@@ -146,18 +146,16 @@ abstract class _SheetState<T extends _ReadingSheet> extends State<T> {
         ...fields(),
         if (checked && error != null) ErrorText(error!),
         WhenField(
-          at: at,
+          day: day,
           onTap: () async {
-            final picked = await pickWhen(
+            final picked = await pickDay(
               context,
-              initial: at,
+              initial: day,
               bornOn: widget.bornOn,
             );
-            if (picked != null && mounted) setState(() => at = picked);
+            if (picked != null && mounted) setState(() => day = picked.day);
           },
         ),
-        if (whenProblem(at) case final problem? when checked)
-          ErrorText(problem),
         if (_failed) const ErrorText("Couldn't save. Please try again."),
         const SizedBox(height: 20),
         FilledButton(
@@ -214,7 +212,8 @@ class _PressureSheetState extends _SheetState<_PressureSheet> {
   @override
   Future<void> saveEntry() => widget.onSave(
     TrackerEntry(
-      at: at ?? DateTime.now(),
+      at: readingTime(day).at,
+      dateOnly: readingTime(day).dateOnly,
       value: _read(_high)!.toDouble(),
       low: _read(_low)!.toDouble(),
       pulse: _read(_pulse),
@@ -310,7 +309,8 @@ class _GlucoseSheetState extends _SheetState<_GlucoseSheet> {
   @override
   Future<void> saveEntry() => widget.onSave(
     TrackerEntry(
-      at: at ?? DateTime.now(),
+      at: readingTime(day).at,
+      dateOnly: readingTime(day).dateOnly,
       value: _typed!,
       unit: _unit,
       tag: _timing!.name,

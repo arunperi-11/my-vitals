@@ -98,7 +98,8 @@ class _MovingPulseState extends State<_MovingPulse>
     with SingleTickerProviderStateMixin {
   late final _travel = AnimationController(
     vsync: this,
-    duration: const Duration(seconds: 6),
+    // About 50 points a second, one whole run of beats per cycle.
+    duration: Duration(milliseconds: (PulsePainter.period / 50 * 1000).round()),
   );
 
   @override
@@ -127,28 +128,42 @@ class PulsePainter extends CustomPainter {
 
   final Animation<double> travel;
 
-  /// Distance between beats. The line moves this far per animation cycle, so
+  /// Distance between beats.
+  static const _gap = 115.0;
+
+  /// The height of each beat in a run, like a real trace: some big, some
+  /// small.
+  static const _sizes = [1.0, 0.45, 0.7, 0.3, 0.85, 0.5];
+
+  /// The length of one run. The line moves this far per animation cycle, so
   /// the loop has no visible seam.
-  static const _spacing = 300.0;
+  static const period = _gap * 6;
 
   @override
   void paint(Canvas canvas, Size size) {
-    const beat = 24.0;
     final y = size.height * 0.76;
-    final line = Path()..moveTo(-2 * _spacing, y);
+    final line = Path()..moveTo(-period, y);
     for (
-      var x = (travel.value - 1) * _spacing;
-      x < size.width + _spacing;
-      x += _spacing
+      var start = (travel.value - 1) * period;
+      start < size.width + period;
+      start += period
     ) {
-      line
-        ..lineTo(x - beat * 1.6, y)
-        ..lineTo(x - beat * 1.2, y - beat * 0.4)
-        ..lineTo(x - beat * 0.8, y)
-        ..lineTo(x - beat * 0.5, y + beat * 0.3)
-        ..lineTo(x, y - beat * 1.6)
-        ..lineTo(x + beat * 0.5, y + beat * 1.1)
-        ..lineTo(x + beat * 0.9, y);
+      for (final (index, scale) in _sizes.indexed) {
+        final x = start + index * _gap;
+        // The width stays the same; only the height changes.
+        const w = 24.0;
+        final h = 24.0 * scale;
+        line
+          ..lineTo(x - w * 1.6, y)
+          ..lineTo(x - w * 1.2, y - h * 0.4)
+          ..lineTo(x - w * 0.8, y)
+          ..lineTo(x - w * 0.5, y + h * 0.3)
+          ..lineTo(x, y - h * 1.6)
+          ..lineTo(x + w * 0.5, y + h * 1.1)
+          ..lineTo(x + w * 0.9, y)
+          // A gentle bump after each beat.
+          ..quadraticBezierTo(x + w * 1.5, y - h * 0.45, x + w * 2.1, y);
+      }
     }
     canvas
       ..clipRect(Offset.zero & size)
