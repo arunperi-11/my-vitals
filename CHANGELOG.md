@@ -1,5 +1,19 @@
 # Changes
 
+## v1.12
+
+- Weight and height move into Body & Vitals on Member details, with the
+  latest of everything at a glance. Tap it to see them all.
+- New Blood Pressure tracker, with the pulse if the machine shows it, and
+  a Blood Sugar tracker in mg/dL or mmol/L, noting fasting, after a meal
+  or random.
+- Readings outside common adult ranges are marked High or Low, as a
+  guide. A child's blood pressure isn't marked, as their range differs.
+- BMI from the latest weight and height, with the healthy weight range
+  for the height and, for adults whose gender is known, the ideal weight.
+- Gender is part of the profile: it comes from the relationship where it
+  says it, such as Son or Mother, and is chosen for Me, Spouse and others.
+
 ## v1.11
 
 - Each medicine can have a dose: how much to take each time, such as

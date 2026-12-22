@@ -41,6 +41,7 @@ class TrackerChart extends StatelessWidget {
   const TrackerChart({
     super.key,
     required this.points,
+    this.lowPoints,
     required this.formatTick,
     this.tickSteps,
     required this.startLabel,
@@ -52,6 +53,10 @@ class TrackerChart extends StatelessWidget {
 
   /// Oldest first, all in the same unit.
   final List<(DateTime at, double value)> points;
+
+  /// A second line under the first, at the same times: the bottom number
+  /// of a blood pressure.
+  final List<(DateTime at, double value)>? lowPoints;
 
   final String Function(double value) formatTick;
 
@@ -79,6 +84,7 @@ class TrackerChart extends StatelessWidget {
     final style = DefaultTextStyle.of(context).style.merge(_labelStyle);
     final ticks = axisTicks([
       for (final (_, value) in points) value,
+      for (final (_, value) in lowPoints ?? const <(DateTime, double)>[]) value,
     ], tickSteps);
     TextPainter paintText(String text) => TextPainter(
       text: TextSpan(text: text, style: style),
@@ -105,7 +111,11 @@ class TrackerChart extends StatelessWidget {
                     constraints.maxWidth - 8,
                     160,
                   );
-                  final places = _place(plot, ticks);
+                  final places = _place(plot, ticks, points);
+                  final lowPlaces = switch (lowPoints) {
+                    final low? => _place(plot, ticks, low),
+                    null => null,
+                  };
                   void pick(Offset touch) {
                     var nearest = 0;
                     for (var i = 1; i < places.length; i++) {
@@ -129,6 +139,7 @@ class TrackerChart extends StatelessWidget {
                       painter: _ChartPainter(
                         plot: plot,
                         places: places,
+                        lowPlaces: lowPlaces,
                         tickLabels: tickLabels,
                         selected: selected,
                       ),
@@ -170,11 +181,15 @@ class TrackerChart extends StatelessWidget {
   }
 
   /// Where each point goes. Gaps are true to the time between entries.
-  List<Offset> _place(Rect plot, List<double> ticks) {
+  List<Offset> _place(
+    Rect plot,
+    List<double> ticks,
+    List<(DateTime, double)> line,
+  ) {
     final start = points.first.$1;
     final span = points.last.$1.difference(start).inMilliseconds;
     return [
-      for (final (at, value) in points)
+      for (final (at, value) in line)
         Offset(
           span == 0
               ? plot.center.dx
@@ -191,12 +206,14 @@ class _ChartPainter extends CustomPainter {
   const _ChartPainter({
     required this.plot,
     required this.places,
+    this.lowPlaces,
     required this.tickLabels,
     required this.selected,
   });
 
   final Rect plot;
   final List<Offset> places;
+  final List<Offset>? lowPlaces;
   final List<TextPainter> tickLabels;
   final int? selected;
 
@@ -225,25 +242,30 @@ class _ChartPainter extends CustomPainter {
       );
     }
 
-    canvas.drawPath(
-      Path()..addPolygon(places, false),
-      Paint()
-        ..color = AppColors.ink
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2
-        ..strokeJoin = StrokeJoin.round
-        ..strokeCap = StrokeCap.round,
-    );
+    void line(List<Offset> places, Color color) {
+      canvas.drawPath(
+        Path()..addPolygon(places, false),
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..strokeJoin = StrokeJoin.round
+          ..strokeCap = StrokeCap.round,
+      );
 
-    // With many entries the dots would merge into a smear.
-    final roomy = places.length <= 24;
-    for (final (index, place) in places.indexed) {
-      final emphasised = index == (picked ?? places.length - 1);
-      if (!roomy && !emphasised) continue;
-      final radius = emphasised ? 5.5 : 4.0;
-      canvas.drawCircle(place, radius + 2, Paint()..color = AppColors.white);
-      canvas.drawCircle(place, radius, Paint()..color = AppColors.ink);
+      // With many entries the dots would merge into a smear.
+      final roomy = places.length <= 24;
+      for (final (index, place) in places.indexed) {
+        final emphasised = index == (picked ?? places.length - 1);
+        if (!roomy && !emphasised) continue;
+        final radius = emphasised ? 5.5 : 4.0;
+        canvas.drawCircle(place, radius + 2, Paint()..color = AppColors.white);
+        canvas.drawCircle(place, radius, Paint()..color = color);
+      }
     }
+
+    if (lowPlaces case final low?) line(low, AppColors.green);
+    line(places, AppColors.ink);
   }
 
   @override

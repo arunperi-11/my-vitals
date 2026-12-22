@@ -118,6 +118,20 @@ class _TrackerSectionState<U extends Enum> extends State<TrackerSection<U>> {
     }
   }
 
+  Future<void> _add(List<TrackerEntry<U>> entries) {
+    final unit = entries.isEmpty ? _tracker.units.first : entries.last.unit;
+    Future<void> save(TrackerEntry<U> entry) => _replace([...entries, entry]);
+    return switch (_tracker.addEntry) {
+      final addEntry? => addEntry(context, unit, save),
+      null => showAddEntrySheet(
+        context,
+        tracker: _tracker,
+        unit: unit,
+        onSave: save,
+      ),
+    };
+  }
+
   void _toggle() => setState(() {
     _open = !_open;
     // Closed, it always shows the latest.
@@ -140,9 +154,12 @@ class _TrackerSectionState<U extends Enum> extends State<TrackerSection<U>> {
       _tracker.showsAge ? widget.member.exactAgeOn(at) : null;
 
   String _details(TrackerEntry<U> entry) => [
+    ..._tracker.notesOf(entry),
     _when(entry.at),
     if (_ageOn(entry.at) case final age?) 'Age $age',
   ].join(' · ');
+
+  String? _flag(TrackerEntry<U> entry) => _tracker.flagOf(entry, widget.member);
 
   // Everything is shown in the unit used last, so it can be compared.
   U get _unit => _entries!.last.unit;
@@ -151,6 +168,7 @@ class _TrackerSectionState<U extends Enum> extends State<TrackerSection<U>> {
       _tracker.convert(entry.value, entry.unit, _unit);
 
   String _format(TrackerEntry<U> entry) =>
+      _tracker.formatEntry?.call(entry) ??
       _tracker.format(_valueOf(entry), _unit);
 
   @override
@@ -163,16 +181,7 @@ class _TrackerSectionState<U extends Enum> extends State<TrackerSection<U>> {
           title: _tracker.title,
           addTooltip: 'Add ${_tracker.noun}',
           // Adding to a history that couldn't be read would replace it.
-          onAdd: entries == null
-              ? null
-              : () => showAddEntrySheet(
-                  context,
-                  tracker: _tracker,
-                  unit: entries.isEmpty
-                      ? _tracker.units.first
-                      : entries.last.unit,
-                  onSave: (entry) => _replace([...entries, entry]),
-                ),
+          onAdd: entries == null ? null : () => _add(entries),
         ),
         const SizedBox(height: 8),
         Material(
@@ -239,14 +248,21 @@ class _TrackerSectionState<U extends Enum> extends State<TrackerSection<U>> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    _format(entry),
-                    key: ValueKey('shown-${_tracker.noun}'),
-                    style: const TextStyle(
-                      fontSize: 28,
-                      height: 1.2,
-                      fontWeight: FontWeight.w700,
-                    ),
+                  Wrap(
+                    spacing: 10,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        _format(entry),
+                        key: ValueKey('shown-${_tracker.noun}'),
+                        style: const TextStyle(
+                          fontSize: 28,
+                          height: 1.2,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (_flag(entry) case final flag?) FlagChip(flag),
+                    ],
                   ),
                   Text(_details(entry), style: _softStyle),
                 ],
@@ -283,6 +299,9 @@ class _TrackerSectionState<U extends Enum> extends State<TrackerSection<U>> {
       children: [
         TrackerChart(
           points: [for (final entry in entries) (entry.at, _valueOf(entry))],
+          lowPoints: entries.every((entry) => entry.low != null)
+              ? [for (final entry in entries) (entry.at, entry.low!)]
+              : null,
           formatTick: (value) => _tracker.formatTick(value, unit),
           tickSteps: _tracker.tickSteps(unit),
           startLabel: end(first),
@@ -330,7 +349,7 @@ class _TrackerSectionState<U extends Enum> extends State<TrackerSection<U>> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _format(entry),
+                  [_format(entry), ?_flag(entry)].join(' · '),
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
@@ -359,4 +378,42 @@ class _TrackerSectionState<U extends Enum> extends State<TrackerSection<U>> {
       ],
     ),
   );
+}
+
+/// "High" or "Low" beside a reading: words and an icon, not colour alone.
+class FlagChip extends StatelessWidget {
+  const FlagChip(this.flag, {super.key});
+
+  final String flag;
+
+  @override
+  Widget build(BuildContext context) {
+    final low = flag == 'Low' || flag == 'Underweight';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: AppColors.alert.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            low ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
+            size: 14,
+            color: AppColors.alert,
+          ),
+          const SizedBox(width: 3),
+          Text(
+            flag,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppColors.alert,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

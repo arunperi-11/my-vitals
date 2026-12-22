@@ -44,6 +44,7 @@ class _MemberFormScreenState extends State<MemberFormScreen> {
   late Relationship? _relationship = widget.member?.relationship;
   late DateTime? _dateOfBirth = widget.member?.dateOfBirth;
   late BloodGroup? _bloodGroup = widget.member?.bloodGroup;
+  late Gender? _gender = widget.member?.chosenGender;
   late List<String> _conditions = widget.member?.conditions ?? const [];
   late List<String> _allergies = widget.member?.allergies ?? const [];
 
@@ -80,6 +81,7 @@ class _MemberFormScreenState extends State<MemberFormScreen> {
   String _snapshot() => [
     _name.text.trim(),
     _relationship?.name,
+    _gender?.name,
     _dateOfBirth,
     _bloodGroup?.name,
     ..._conditions,
@@ -140,6 +142,8 @@ class _MemberFormScreenState extends State<MemberFormScreen> {
       name: _name.text.trim(),
       relationship: _relationship!,
       dateOfBirth: _dateOfBirth,
+      // Kept only where the relationship doesn't say it.
+      chosenGender: _relationship!.gender == null ? _gender : null,
       bloodGroup: _bloodGroup,
       height: widget.member?.height,
       weight: widget.member?.weight,
@@ -301,6 +305,32 @@ class _MemberFormScreenState extends State<MemberFormScreen> {
           _buildRelationships(),
           if (_checked && _relationshipError != null)
             ErrorText(_relationshipError!),
+          // Son, Daughter and the like already say it.
+          if (_relationship != null && _relationship!.gender == null) ...[
+            const FieldLabel('Gender (optional)'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final gender in Gender.values)
+                  OptionChip(
+                    label: gender.label,
+                    selected: _gender == gender,
+                    // Tapped again, it's unchosen.
+                    onSelected: (_) => setState(
+                      () => _gender = _gender == gender ? null : gender,
+                    ),
+                  ),
+              ],
+            ),
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text(
+                'Used for the ideal weight in Body & Vitals.',
+                style: TextStyle(fontSize: 13, color: AppColors.inkSoft),
+              ),
+            ),
+          ],
           const FieldLabel('Date of birth (optional)'),
           TapField(
             text: dateOfBirth == null

@@ -2,8 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../sickness/sickness_section.dart';
 import '../theme/detail_screen.dart';
-import '../tracker/tracker.dart';
-import '../tracker/tracker_section.dart';
+import '../tracker/body_vitals.dart';
 import 'family_member.dart';
 import 'family_store.dart';
 import 'member_card.dart';
@@ -65,9 +64,7 @@ class DetailedMemberView extends StatelessWidget {
           onEdit: () => openMemberForm(context, store, current),
         ),
         const SizedBox(height: 24),
-        TrackerSection(tracker: weightTracker, store: store, member: current),
-        const SizedBox(height: 24),
-        TrackerSection(tracker: heightTracker, store: store, member: current),
+        BodyVitalsCard(store: store, member: current),
         const SizedBox(height: 24),
         SicknessSection(store: store, member: current),
       ],

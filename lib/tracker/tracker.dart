@@ -1,6 +1,9 @@
+import 'package:material_ui/material_ui.dart';
+
 import '../family/family_member.dart';
 import '../family/measurement_editor.dart';
 import '../family/measurement_field.dart';
+import 'reading_sheets.dart';
 
 /// One measurement in a tracker, with the moment it was added.
 class TrackerEntry<U extends Enum> {
@@ -8,18 +11,34 @@ class TrackerEntry<U extends Enum> {
     required this.at,
     required this.value,
     required this.unit,
+    this.low,
+    this.pulse,
+    this.tag,
   });
 
   final DateTime at;
 
   /// Kept in the unit it was entered in, so it never drifts by rounding.
+  /// For blood pressure, the top number.
   final double value;
   final U unit;
+
+  /// The bottom number of a blood pressure.
+  final double? low;
+
+  /// Beats a minute, taken with a blood pressure. Optional.
+  final int? pulse;
+
+  /// When a blood sugar was taken: the name of a [MealTiming].
+  final String? tag;
 
   Map<String, Object?> toJson() => {
     'at': at.toUtc().toIso8601String(),
     'value': value,
     'unit': unit.name,
+    'low': ?low,
+    'pulse': ?pulse,
+    'tag': ?tag,
   };
 
   /// Throws when [json] isn't a saved entry in one of [units].
@@ -28,6 +47,9 @@ class TrackerEntry<U extends Enum> {
         at: DateTime.parse(json['at'] as String).toLocal(),
         value: (json['value'] as num).toDouble(),
         unit: units.byName(json['unit'] as String),
+        low: (json['low'] as num?)?.toDouble(),
+        pulse: json['pulse'] as int?,
+        tag: json['tag'] as String?,
       );
 }
 
@@ -45,6 +67,10 @@ class Tracker<U extends Enum> {
     required this.newEditor,
     this.tickSteps = _noSteps,
     this.showsAge = true,
+    this.formatEntry,
+    this.notesOf = _noNotes,
+    this.flagOf = _noFlag,
+    this.addEntry,
   });
 
   final String title;
@@ -73,8 +99,31 @@ class Tracker<U extends Enum> {
   /// Whether the member's age at each entry says something useful.
   final bool showsAge;
 
+  /// Shows a whole entry, for one with more than a value: "120/80 mmHg".
+  final String Function(TrackerEntry<U> entry)? formatEntry;
+
+  /// More about an entry: "Pulse 72", "Fasting".
+  final List<String> Function(TrackerEntry<U> entry) notesOf;
+
+  /// "High" or "Low" when an entry of [member] is outside the usual range,
+  /// as a guide.
+  final String? Function(TrackerEntry<U> entry, FamilyMember member) flagOf;
+
+  /// Asks for an entry, in place of a single measurement.
+  final AddEntry<U>? addEntry;
+
   static List<double>? _noSteps(Enum _) => null;
+  static List<String> _noNotes(TrackerEntry<Enum> _) => const [];
+  static String? _noFlag(TrackerEntry<Enum> _, FamilyMember _) => null;
 }
+
+/// Opens a sheet asking for an entry, starting in [unit], and hands it to
+/// [onSave].
+typedef AddEntry<U extends Enum> = Future<void> Function(
+  BuildContext context,
+  U unit,
+  Future<void> Function(TrackerEntry<U> entry) onSave,
+);
 
 final weightTracker = Tracker<WeightUnit>(
   title: 'Weight Tracker',
@@ -125,4 +174,104 @@ final temperatureTracker = Tracker<TemperatureUnit>(
   formatTick: (value, _) => formatMeasurement(value),
   newEditor: TemperatureEditor.new,
   showsAge: false,
+);
+
+/// Blood pressure is only ever in millimetres of mercury.
+enum PressureUnit {
+  mmHg('mmHg');
+
+  const PressureUnit(this.label);
+
+  final String label;
+}
+
+enum GlucoseUnit {
+  mgdl('mg/dL', 20, 600),
+  mmol('mmol/L', 1.1, 33.3);
+
+  const GlucoseUnit(this.label, this.min, this.max);
+
+  final String label;
+  final double min;
+  final double max;
+
+  double convert(double value, GlucoseUnit to) => this == to
+      ? value
+      : to == mmol
+      ? value / 18
+      : value * 18;
+}
+
+/// When a blood sugar was taken, which decides its usual range.
+enum MealTiming {
+  fasting('Fasting'),
+  afterMeal('After a meal'),
+  random('Random');
+
+  const MealTiming(this.label);
+
+  final String label;
+}
+
+String _formatGlucose(double value, GlucoseUnit unit) =>
+    unit == GlucoseUnit.mgdl
+    ? '${value.round()} mg/dL'
+    : '${formatMeasurement(value)} mmol/L';
+
+/// Common adult ranges, as a guide. A child's usual blood pressure is lower
+/// and depends on height, so theirs aren't marked.
+String? pressureFlag(TrackerEntry<PressureUnit> entry, FamilyMember member) {
+  final years = member.yearsOn(entry.at);
+  final low = entry.low;
+  if (years == null || years < 18 || low == null) return null;
+  final high = entry.value;
+  if (high >= 180 || low >= 120) return 'Very high';
+  if (high >= 140 || low >= 90) return 'High';
+  if (high < 90 || low < 60) return 'Low';
+  return null;
+}
+
+/// Low under 70 mg/dL; high from 126 fasting, or 200 at other times.
+String? glucoseFlag(TrackerEntry<GlucoseUnit> entry, FamilyMember _) {
+  final value = entry.unit.convert(entry.value, GlucoseUnit.mgdl);
+  if (value < 70) return 'Low';
+  final fasting = entry.tag == MealTiming.fasting.name;
+  if (value >= (fasting ? 126 : 200)) return 'High';
+  return null;
+}
+
+final pressureTracker = Tracker<PressureUnit>(
+  title: 'Blood Pressure',
+  noun: 'blood pressure',
+  file: 'blood_pressure.json',
+  units: PressureUnit.values,
+  labelOf: (unit) => unit.label,
+  convert: (value, _, _) => value,
+  format: (value, _) => '${value.round()} mmHg',
+  formatTick: (value, _) => '${value.round()}',
+  newEditor: (_) => throw UnsupportedError('Asked for by addEntry'),
+  formatEntry: (entry) =>
+      '${entry.value.round()}/${entry.low?.round() ?? '?'} mmHg',
+  notesOf: (entry) => [if (entry.pulse case final pulse?) 'Pulse $pulse'],
+  flagOf: pressureFlag,
+  addEntry: showPressureSheet,
+);
+
+final glucoseTracker = Tracker<GlucoseUnit>(
+  title: 'Blood Sugar',
+  noun: 'blood sugar',
+  file: 'blood_sugar.json',
+  units: GlucoseUnit.values,
+  labelOf: (unit) => unit.label,
+  convert: (value, from, to) => from.convert(value, to),
+  format: _formatGlucose,
+  formatTick: (value, unit) =>
+      unit == GlucoseUnit.mgdl ? '${value.round()}' : formatMeasurement(value),
+  newEditor: (_) => throw UnsupportedError('Asked for by addEntry'),
+  notesOf: (entry) => [
+    for (final timing in MealTiming.values)
+      if (timing.name == entry.tag) timing.label,
+  ],
+  flagOf: glucoseFlag,
+  addEntry: showGlucoseSheet,
 );

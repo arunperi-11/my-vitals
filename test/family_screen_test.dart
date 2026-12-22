@@ -54,6 +54,8 @@ class FakeStorage implements FamilyStorage {
   final Map<String, List<Sickness>> sicknesses = {};
   bool sicknessesUnreadable = false;
   final Map<String, List<TrackerEntry>> temperatures = {};
+  final Map<String, List<TrackerEntry>> pressures = {};
+  final Map<String, List<TrackerEntry>> sugars = {};
   final Map<String, List<String>> photos = {};
   final Map<String, List<Note>> notes = {};
   final recordings = <String>[];
@@ -98,6 +100,8 @@ class FakeStorage implements FamilyStorage {
   ) => switch (tracker.file) {
     'weights.json' => (weights, member.id!),
     'heights.json' => (heights, member.id!),
+    'blood_pressure.json' => (pressures, member.id!),
+    'blood_sugar.json' => (sugars, member.id!),
     _ => (temperatures, sickness!.id),
   };
 
@@ -525,8 +529,13 @@ void main() {
   final yes = find.byKey(const ValueKey('allergies-Yes'));
   final shownHeight = find.byKey(const ValueKey('shown-height'));
 
+  /// From Member details.
+  Future<void> openBodyVitals(WidgetTester tester) =>
+      tap(tester, find.byKey(const ValueKey('body-vitals')));
+
   Future<void> openAddHeight(WidgetTester tester) async {
     await tap(tester, find.text('Sam'));
+    await openBodyVitals(tester);
     await tap(tester, find.byTooltip('Add height'));
   }
 
@@ -913,6 +922,8 @@ void main() {
     final storage = FakeStorage([sam]);
     await pumpScreen(tester, storage);
     await tap(tester, find.text('Sam'));
+    expect(find.text('Not added'), findsNWidgets(5));
+    await openBodyVitals(tester);
     expect(find.textContaining('No weight added yet'), findsOneWidget);
 
     await tap(tester, find.byTooltip('Add weight'));
@@ -970,6 +981,7 @@ void main() {
   ) async {
     await pumpScreen(tester, growing(born: DateTime(2025, 9, 15)));
     await tap(tester, find.text('Kid'));
+    await openBodyVitals(tester);
     expect(tester.widget<Text>(shownWeight).data, '10.1 kg');
     expect(find.textContaining('Age'), findsOneWidget);
     await tap(tester, shownWeight);
@@ -1008,6 +1020,7 @@ void main() {
       ];
     await pumpScreen(tester, storage);
     await tap(tester, find.text('Kid'));
+    await openBodyVitals(tester);
     expect(tester.widget<Text>(shownHeight).data, '60 cm');
 
     await tap(tester, find.byTooltip('Add height'));
@@ -1049,6 +1062,7 @@ void main() {
       textScale: 2,
     );
     await tap(tester, find.text('Sam'));
+    await openBodyVitals(tester);
     await tap(tester, shownHeight);
     await tap(tester, find.byTooltip('Add height'));
     await tap(tester, find.text('Cms'));
@@ -1075,6 +1089,7 @@ void main() {
     final storage = growing();
     await pumpScreen(tester, storage);
     await tap(tester, find.text('Kid'));
+    await openBodyVitals(tester);
     expect(find.byIcon(Icons.delete_outline_rounded), findsNothing);
     await tap(tester, shownWeight);
     expect(find.textContaining('Add a date of birth'), findsOneWidget);
@@ -1095,6 +1110,9 @@ void main() {
   testWidgets('a damaged weight history is never written over', (tester) async {
     await pumpScreen(tester, FakeStorage([sam])..weightsUnreadable = true);
     await tap(tester, find.text('Sam'));
+    // The card leaves out what it can't read.
+    expect(tester.takeException(), isFormatException);
+    await openBodyVitals(tester);
     expect(tester.takeException(), isFormatException);
     expect(find.textContaining("couldn't be read"), findsOneWidget);
     await tap(tester, find.byTooltip('Add weight'));
@@ -1109,6 +1127,7 @@ void main() {
       textScale: 2,
     );
     await tap(tester, find.text('Kid'));
+    await openBodyVitals(tester);
     await tap(tester, shownWeight);
     await tap(tester, find.text('Show all 4'));
     await tap(tester, find.byTooltip('Add weight'));
@@ -2231,6 +2250,117 @@ void main() {
     await pumpScreen(tester, FakeStorage([]));
     await tap(tester, find.text('Add a member').first);
     expect(find.text('Ex: Priya Sharma'), findsOneWidget);
+  });
+
+  testWidgets('gender is asked only where the relationship does not say it', (
+    tester,
+  ) async {
+    final storage = FakeStorage([]);
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Add a member').first);
+    expect(find.text('Gender (optional)'), findsNothing);
+    await tap(tester, find.text('Son'));
+    expect(find.text('Gender (optional)'), findsNothing);
+    await tap(tester, find.text('Me'));
+    expect(find.text('Gender (optional)'), findsOneWidget);
+    await tap(tester, find.text('Female'));
+    await type(tester, find.byType(TextField).first, 'Pat');
+    await tap(tester, find.text('Save'));
+    expect(storage.saved.single.gender, Gender.female);
+  });
+
+  testWidgets('body and vitals: readings, flags, BMI and ideal weight', (
+    tester,
+  ) async {
+    final storage = FakeStorage([
+      FamilyMember(
+        name: 'Pat',
+        relationship: Relationship.self,
+        dateOfBirth: DateTime(1990, 5, 1),
+        chosenGender: Gender.male,
+      ),
+    ]);
+    final at = DateTime(2026, 12, 1, 9);
+    storage
+      ..weights['1'] = [
+        TrackerEntry<WeightUnit>(at: at, value: 85, unit: WeightUnit.kg),
+      ]
+      ..heights['1'] = [
+        TrackerEntry<HeightUnit>(at: at, value: 177.8, unit: HeightUnit.cm),
+      ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Pat'));
+    // The latest of each, at a glance.
+    expect(find.text('Body & Vitals'), findsOneWidget);
+    expect(find.text('85 kg'), findsOneWidget);
+    expect(find.text('26.9'), findsOneWidget);
+    expect(find.text('Not added'), findsNWidgets(2));
+    expect(find.text('Weight Tracker'), findsNothing);
+
+    await openBodyVitals(tester);
+    expect(find.text('BMI 26.9'), findsOneWidget);
+    expect(find.text('Overweight'), findsOneWidget);
+    expect(find.text('Ideal weight: 73 kg'), findsOneWidget);
+    expect(find.text('Healthy range: 58.5 kg to 78.7 kg'), findsOneWidget);
+    expect(find.textContaining('For a man of 177.8 cm'), findsOneWidget);
+
+    await tap(tester, find.byTooltip('Add blood pressure'));
+    await tap(tester, find.text('Save'));
+    expect(find.text('Enter both numbers'), findsOneWidget);
+    await type(tester, find.byKey(const ValueKey('pressure-high')), '90');
+    await type(tester, find.byKey(const ValueKey('pressure-low')), '120');
+    await tap(tester, find.text('Save'));
+    expect(find.text('The top number is the bigger one'), findsOneWidget);
+    await type(tester, find.byKey(const ValueKey('pressure-high')), '150');
+    await type(tester, find.byKey(const ValueKey('pressure-low')), '95');
+    await type(tester, find.byKey(const ValueKey('pressure-pulse')), '80');
+    await tap(tester, find.text('Save'));
+    final reading = storage.pressures['1']!.single;
+    expect((reading.value, reading.low, reading.pulse), (150.0, 95.0, 80));
+    expect(find.text('150/95 mmHg'), findsOneWidget);
+    expect(find.text('High'), findsOneWidget);
+    expect(find.textContaining('Pulse 80'), findsOneWidget);
+
+    await tap(tester, find.byTooltip('Add blood sugar'));
+    await type(tester, find.byKey(const ValueKey('glucose-value')), '98');
+    await tap(tester, find.text('Save'));
+    expect(find.text('Choose when it was taken'), findsOneWidget);
+    await tap(tester, find.text('Fasting'));
+    await tap(tester, find.text('Save'));
+    expect(storage.sugars['1']!.single.tag, 'fasting');
+    expect(find.text('98 mg/dL'), findsOneWidget);
+    expect(find.textContaining('Fasting ·'), findsOneWidget);
+    // Normal, so not marked.
+    expect(find.text('High'), findsOneWidget);
+
+    await tap(tester, find.byTooltip('Back'));
+    expect(find.text('150/95 mmHg'), findsOneWidget);
+    expect(find.text('98 mg/dL'), findsOneWidget);
+  });
+
+  testWidgets('children get no adult ideal weight', (tester) async {
+    final storage = FakeStorage([
+      FamilyMember(
+        name: 'Kid',
+        relationship: Relationship.daughter,
+        dateOfBirth: DateTime(2022),
+      ),
+    ]);
+    final at = DateTime(2026, 12, 1);
+    storage
+      ..weights['1'] = [
+        TrackerEntry<WeightUnit>(at: at, value: 16, unit: WeightUnit.kg),
+      ]
+      ..heights['1'] = [
+        TrackerEntry<HeightUnit>(at: at, value: 105, unit: HeightUnit.cm),
+      ];
+    await pumpScreen(tester, storage);
+    await tap(tester, find.text('Kid'));
+    await openBodyVitals(tester);
+    expect(find.text('BMI 14.5'), findsOneWidget);
+    expect(find.text('Underweight'), findsNothing);
+    expect(find.textContaining('read on a growth chart'), findsOneWidget);
+    expect(find.textContaining('Ideal weight'), findsNothing);
   });
 
   test('medicine reminder times', () {

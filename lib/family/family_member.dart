@@ -14,6 +14,13 @@ enum Relationship {
 
   final String label;
 
+  /// The gender this relationship says, if it says one.
+  Gender? get gender => switch (this) {
+    father || son || brother => Gender.male,
+    mother || daughter || sister => Gender.female,
+    _ => null,
+  };
+
   /// Place in the family list: me, then spouse, then children, then the rest.
   int get listOrder => switch (this) {
     self => 0,
@@ -21,6 +28,15 @@ enum Relationship {
     son || daughter => 2,
     _ => 3,
   };
+}
+
+enum Gender {
+  male('Male'),
+  female('Female');
+
+  const Gender(this.label);
+
+  final String label;
 }
 
 enum BloodGroup {
@@ -127,6 +143,7 @@ class FamilyMember {
     required this.name,
     required this.relationship,
     this.dateOfBirth,
+    this.chosenGender,
     this.bloodGroup,
     this.height,
     this.weight,
@@ -141,6 +158,14 @@ class FamilyMember {
   final String name;
   final Relationship relationship;
   final DateTime? dateOfBirth;
+
+  /// Chosen on the form, for a relationship that doesn't say it, such as
+  /// Me or Spouse. Null when not chosen.
+  final Gender? chosenGender;
+
+  /// From the relationship where it says it, such as Son; otherwise as
+  /// chosen. Null when not known.
+  Gender? get gender => relationship.gender ?? chosenGender;
 
   /// Null when it isn't known.
   final BloodGroup? bloodGroup;
@@ -163,6 +188,7 @@ class FamilyMember {
     name: name,
     relationship: relationship,
     dateOfBirth: dateOfBirth,
+    chosenGender: chosenGender,
     bloodGroup: bloodGroup,
     height: height,
     weight: weight,
@@ -177,6 +203,7 @@ class FamilyMember {
     'relationship': relationship.name,
     // The date only, so it never shifts with the time zone.
     'dateOfBirth': dateOfBirth?.toIso8601String().substring(0, 10),
+    'gender': chosenGender?.name,
     'bloodGroup': bloodGroup?.name,
     'height': switch (height) {
       (final value, final unit) => {'value': value, 'unit': unit.name},
@@ -202,6 +229,7 @@ class FamilyMember {
       final String date => DateTime.parse(date),
       _ => null,
     },
+    chosenGender: Gender.values.asNameMap()[json['gender']],
     bloodGroup: BloodGroup.values.asNameMap()[json['bloodGroup']],
     height: switch (json['height']) {
       {'value': final num value, 'unit': final String unit} => (
@@ -246,6 +274,12 @@ class FamilyMember {
     final months = (day.year - born.year) * 12 + day.month - born.month;
     return day.day < born.day ? months - 1 : months;
   }
+
+  /// Whole years on [day], or null without a date of birth.
+  int? yearsOn(DateTime day) => switch (_monthsOn(day)) {
+    final months? => months ~/ 12,
+    null => null,
+  };
 
   /// Age in years and months, such as "38y 5m". Null before birth.
   String? exactAgeOn(DateTime day) {
